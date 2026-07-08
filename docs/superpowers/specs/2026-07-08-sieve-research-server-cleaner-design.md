@@ -15,7 +15,7 @@ Sieve 不追求一次释放最多空间。它要做的是找出可回收空间�
 基本原则：
 
 - 默认只观察和生成计划。
-- 删除必须显式加 `--apply`。
+- 删除必须经过交互确认，或在非交互场景显式加 `--apply`。
 - 跨用户删除需要第二层显式授权。
 - Docker 清理必须显式启用。
 - 科研资产默认保护。
@@ -64,9 +64,12 @@ sieve doctor
 ```bash
 sieve scan
 sieve plan
+sieve clean
 sieve clean --dry-run
 sieve clean --apply
 ```
+
+`sieve clean` 在交互式终端中先展示清理计划，再要求用户确认。确认后只执行符合自动清理条件的 `safe-auto` 项。非交互环境中，`sieve clean` 默认拒绝执行，并提示使用 `--dry-run` 或 `--apply`。`--apply` 表示跳过交互确认，主要用于 cron、CI 和运维脚本。
 
 管理员模式必须显式开启：
 
@@ -90,6 +93,8 @@ sieve scan --module docker
 sieve plan --module docker
 sieve clean --module docker --apply
 ```
+
+跨用户和 Docker 属于高影响范围。即使在交互式终端里，也必须先通过对应开关扩大作用域；确认交互只确认执行，不负责隐式开启这些能力。
 
 ## 架构
 
@@ -184,8 +189,10 @@ risk = safe-auto
 regenerate_cost = low
 active_state = inactive
 owner_scope = current-user，或明确授权的 system/container
-命令带了 --apply
+处于交互式终端并通过确认，或命令带了 --apply
 ```
+
+任何检测失败都按 fail-closed 处理。进程检查、权限检查、Docker 引用检查、路径身份复验或官方命令探测失败时，候选项必须降级为 `active_state=unknown` 或 `risk=review`，不能进入默认执行。
 
 ## 默认分级
 
@@ -223,11 +230,13 @@ owner_scope = current-user，或明确授权的 system/container
 
 默认 `blocked`：
 
-- `/`、`/bin`、`/boot`、`/dev`、`/etc`、`/home`、`/lib`、`/lib64`、`/proc`、`/root`、`/run`、`/sbin`、`/sys`、`/usr`、`/var/lib`。
+- `/`、`/bin`、`/boot`、`/dev`、`/etc`、`/home` 根目录本身、`/lib`、`/lib64`、`/proc`、`/root`、`/run`、`/sbin`、`/sys`、`/usr`、`/var/lib`。
 - `~/.ssh`、`~/.gnupg`、`~/.kube`、keyring、secret store 和凭据文件。
 - PostgreSQL、MySQL、Redis 等数据库默认数据目录。
 - 正被关键进程使用的路径。
 - 解析后指向 blocked 或 protected 目标的符号链接。
+
+`/home` 根目录不可删除；`/home/<user>/...` 可以被扫描。是否允许清理其中的缓存，由 owner_scope、跨用户授权、规则分级和 safety validator 共同决定。
 
 ## 配置
 
@@ -244,8 +253,10 @@ owner_scope = current-user，或明确授权的 system/container
 规则优先级：
 
 ```text
-blocked > protected > project config > user/admin config > built-in default > CLI include flag
+blocked > admin protected > user/project protected > scoped allow > built-in default > CLI include flag
 ```
+
+管理员规则不能被普通用户或项目规则覆盖。普通用户只能为自己有权限的路径增加保护规则，或把本来是 `review` 的本用户路径声明为 allow。项目级规则只在项目根目录内生效，不能影响系统路径、其他用户路径或管理员保护规则。CLI flag 可以扩大扫描范围或请求包含 review 项，但不能覆盖 blocked 和 protected。
 
 示例：
 
@@ -299,6 +310,14 @@ sieve rules list
 sieve rules test ~/project/build
 ```
 
+权限模型：
+
+- 普通用户可以写入自己的用户规则。
+- 普通用户可以在自己有写权限的项目中写入项目规则。
+- 只有 root/admin 可以写入 system scope 规则。
+- 用户不能删除或降低管理员创建的 protected 规则。
+- allow 规则只能降低 `review` 项，不能降低 `protected` 或 `blocked` 项。
+
 内部规则对象：
 
 ```json
@@ -333,6 +352,7 @@ sieve clean --plan plan.json --apply
 - plan hash 和 schema version。
 - Sieve 版本兼容性。
 - 候选路径是否仍然存在。
+- 候选路径的身份是否匹配 plan 中记录的 dev、inode、owner、mode 和 mtime。
 - 当前风险分级是否仍允许执行。
 - active_state 是否仍为 inactive。
 - 跨用户和 Docker 策略是否已经显式授权。
@@ -347,6 +367,14 @@ PathAction
   删除明确路径。必须先通过 safety validator。
 ```
 
+`CommandAction` 也必须有安全边界，不能因为使用官方命令就跳过规则：
+
+- 每个命令必须来自内置 allowlist。
+- 每个命令要声明作用范围、执行用户、环境变量、dry-run 或估算方式。
+- root 处理用户缓存时，不能默认以 root 的 HOME 执行用户级命令；需要切换到目标用户上下文，或降级为 PathAction。
+- Docker、apt、journalctl 这类系统命令只能在对应模块显式启用且策略允许时执行。
+- 命令探测失败、版本不支持、输出不可解析时，不执行清理，候选项降级为 review。
+
 所有删除都必须经过 `internal/safety` 和 `internal/executor`。`scanner` 和 `rules` 包不能调用删除 API。
 
 安全校验要求：
@@ -359,6 +387,7 @@ PathAction
 - 默认不跟随符号链接。
 - 符号链接目标解析到 blocked 或 protected 时拒绝。
 - 删除前检查活跃进程使用。
+- 删除前重新 stat 路径，确认 dev、inode、owner、mode、mtime 与 plan 记录一致；不一致时拒绝执行并要求重新 plan。
 - 优先使用官方清理命令，直接删除只作为后备。
 
 审计日志必须写入：
@@ -368,7 +397,7 @@ PathAction
 root 模式：/var/log/sieve/history.jsonl
 ```
 
-每条日志记录 actor、时间、命令、扫描范围、plan hash、动作、规则依据、执行结果、错误和估算释放空间。
+每条日志记录 actor、时间、命令、扫描范围、plan hash、动作、规则依据、执行结果、错误和估算释放空间。root 模式下，history 也要遵守隐私策略：默认记录用户、模块、规则 ID 和脱敏路径；只有管理员显式设置 `history_privacy = "path"` 时才记录完整跨用户路径。
 
 ## 隐私
 
@@ -386,6 +415,8 @@ redacted
 ```
 
 跨用户报告不读取文件内容，也不检查数据 payload。它只使用路径、大小、owner、mtime、atime（如果可靠）和规则依据这类元信息。
+
+隐私策略同时适用于 report 和 history。否则 report 已经脱敏，审计日志却写入完整路径，仍然会泄漏用户信息。
 
 ## 输出格式
 
@@ -447,6 +478,7 @@ Markdown 输出面向管理员报告、工单、邮件和聊天系统。
 - `clean --apply` 只删除符合条件的 `safe-auto`。
 - protected 和 blocked fixture 永远不删除。
 - admin `--all-users` 默认不删除 other-user 路径，除非显式授权。
+- plan 执行前如果路径身份变化，必须拒绝删除。
 
 命令测试：
 
@@ -454,6 +486,12 @@ Markdown 输出面向管理员报告、工单、邮件和聊天系统。
 - Markdown report 可以生成。
 - exit code 语义稳定。
 - 成功和失败动作都会写 history。
+
+官方命令 mock 测试：
+
+- `pip`、`uv`、`conda`、`docker`、`journalctl`、`apt` 必须通过 fake binary 或 mock runner 测试。
+- 测试调用参数、执行用户、环境变量和失败降级。
+- CI 中禁止调用真实系统清理命令。
 
 静态检查：
 
