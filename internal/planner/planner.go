@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/swimmingliu/sieve/internal/model"
@@ -76,11 +78,15 @@ func Load(path string, rootMode bool) (model.Plan, error) {
 func executablePathCandidates(candidates []model.Candidate) []model.Candidate {
 	out := make([]model.Candidate, 0, len(candidates))
 	for _, candidate := range candidates {
-		if candidate.DefaultExecutable() && candidate.ActionType == model.ActionPath {
+		if candidate.DefaultExecutable() && candidate.ActionType == model.ActionPath && actionMatchesPath(candidate) {
 			out = append(out, candidate)
 		}
 	}
 	return out
+}
+
+func actionMatchesPath(candidate model.Candidate) bool {
+	return candidate.Action != "" && filepath.Clean(candidate.Action) == filepath.Clean(candidate.Path)
 }
 
 func hashPlan(p model.Plan) string {
@@ -96,5 +102,17 @@ func hashPlan(p model.Plan) string {
 func unmarshalPlan(data []byte, p *model.Plan) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	return decoder.Decode(p)
+	if err := decoder.Decode(p); err != nil {
+		return err
+	}
+
+	var extra json.RawMessage
+	err := decoder.Decode(&extra)
+	if err == io.EOF {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("invalid trailing content after plan JSON: %w", err)
+	}
+	return fmt.Errorf("unexpected trailing JSON value after plan JSON")
 }

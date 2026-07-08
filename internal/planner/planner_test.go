@@ -59,6 +59,26 @@ func TestBuildPlanAddsHashAndFiltersToExecutablePathActions(t *testing.T) {
 			OwnerScope:     model.ScopeCurrentUser,
 			ActionType:     model.ActionNone,
 		},
+		{
+			ID:             "empty-action",
+			Path:           "/home/alice/.cache/pip/http/empty",
+			Risk:           model.RiskSafeAuto,
+			RegenerateCost: model.CostLow,
+			ActiveState:    model.ActiveInactive,
+			OwnerScope:     model.ScopeCurrentUser,
+			ActionType:     model.ActionPath,
+			Action:         "",
+		},
+		{
+			ID:             "mismatched-action",
+			Path:           "/home/alice/.cache/pip/http/path",
+			Risk:           model.RiskSafeAuto,
+			RegenerateCost: model.CostLow,
+			ActiveState:    model.ActiveInactive,
+			OwnerScope:     model.ScopeCurrentUser,
+			ActionType:     model.ActionPath,
+			Action:         "/home/alice/.cache/pip/http/other",
+		},
 	}
 
 	p, err := Build("current-user", candidates, "config-sha")
@@ -103,6 +123,36 @@ func TestSaveLoadPlanPreservesWhitespaceOnlyChanges(t *testing.T) {
 	}
 	if loaded.PlanHash != p.PlanHash {
 		t.Fatalf("plan hash changed after whitespace-only rewrite: %s != %s", loaded.PlanHash, p.PlanHash)
+	}
+}
+
+func TestLoadRejectsTrailingJSONValueOrGarbage(t *testing.T) {
+	p := mustBuildPlan(t)
+	path := filepath.Join(t.TempDir(), "plan.json")
+	if err := Save(path, p); err != nil {
+		t.Fatal(err)
+	}
+
+	valid, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		suffix string
+	}{
+		{name: "json value", suffix: "\n{}"},
+		{name: "non whitespace garbage", suffix: "\nnot-json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := os.WriteFile(path, append(append([]byte(nil), valid...), []byte(tt.suffix)...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path, false); err == nil {
+				t.Fatalf("Load must reject trailing %s", tt.name)
+			}
+		})
 	}
 }
 
