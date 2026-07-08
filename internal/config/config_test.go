@@ -72,6 +72,34 @@ func TestRootModeRejectsSymlinkConfig(t *testing.T) {
 	}
 }
 
+func TestRootModeRejectsWritableContainingDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "writable")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0770); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte(""), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := LoadFile(path, true); err == nil {
+		t.Fatalf("root mode must reject config in group/world-writable directory without sticky bit")
+	}
+}
+
+func TestValidateConfigFileRejectsOwnerMismatch(t *testing.T) {
+	path := writeModeConfig(t, 0600)
+	expectedUID := os.Geteuid() + 1
+
+	if err := validateConfigFile(path, expectedUID); err == nil {
+		t.Fatalf("root mode must reject config owner mismatch")
+	}
+}
+
 func writeModeConfig(t *testing.T, mode os.FileMode) string {
 	t.Helper()
 

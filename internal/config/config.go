@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"syscall"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/swimmingliu/sieve/internal/model"
@@ -64,7 +66,7 @@ func Default() Config {
 func LoadFile(path string, rootMode bool) (Config, error) {
 	cfg := Default()
 	if rootMode {
-		if err := validateConfigFile(path); err != nil {
+		if err := validateConfigFile(path, os.Geteuid()); err != nil {
 			return Config{}, err
 		}
 	}
@@ -83,7 +85,7 @@ func LoadFile(path string, rootMode bool) (Config, error) {
 	return cfg, nil
 }
 
-func validateConfigFile(path string) error {
+func validateConfigFile(path string, expectedUID int) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -91,8 +93,44 @@ func validateConfigFile(path string) error {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("config must not be symlink: %s", path)
 	}
+	uid, err := fileOwnerUID(info)
+	if err != nil {
+		return err
+	}
+	if uid != expectedUID {
+		return fmt.Errorf("config owner UID %d does not match expected UID %d: %s", uid, expectedUID, path)
+	}
 	if info.Mode().Perm()&0022 != 0 {
 		return fmt.Errorf("config is group/world writable: %s", path)
 	}
+	if err := validateConfigDir(filepath.Dir(path)); err != nil {
+		return err
+	}
 	return nil
+}
+
+func validateConfigDir(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if unsafeWritableDir(info.Mode()) {
+		return fmt.Errorf("config directory is group/world writable without sticky bit: %s", path)
+	}
+	return nil
+}
+
+func unsafeWritableDir(mode os.FileMode) bool {
+	if mode.Perm()&0022 == 0 {
+		return false
+	}
+	return mode.Perm()&0002 == 0 || mode&os.ModeSticky == 0
+}
+
+func fileOwnerUID(info os.FileInfo) (int, error) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, fmt.Errorf("unsupported stat type for %s", info.Name())
+	}
+	return int(stat.Uid), nil
 }
