@@ -68,6 +68,8 @@ type Candidate struct {
 	Action         string         `json:"action"`
 	Reason         string         `json:"reason"`
 	Evidence       []string       `json:"evidence"`
+	RuleID         string         `json:"rule_id,omitempty"`
+	Confidence     float64        `json:"confidence,omitempty"`
 	Identity       *FileIdentity  `json:"identity,omitempty"`
 }
 
@@ -110,6 +112,7 @@ type Rule struct {
 	Type      string    `json:"type" toml:"type"`
 	Value     string    `json:"value" toml:"value"`
 	Reason    string    `json:"reason" toml:"reason"`
+	Enabled   *bool     `json:"enabled,omitempty" toml:"enabled"`
 	CreatedBy string    `json:"created_by" toml:"created_by"`
 	CreatedAt string    `json:"created_at" toml:"created_at"`
 	Source    string    `json:"source" toml:"-"`
