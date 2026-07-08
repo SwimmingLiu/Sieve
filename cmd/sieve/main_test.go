@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/swimmingliu/sieve/internal/model"
 	"github.com/swimmingliu/sieve/internal/planner"
+	"github.com/swimmingliu/sieve/internal/safety"
 )
 
 func TestParseCleanFlags(t *testing.T) {
@@ -146,6 +148,32 @@ func TestCleanWithoutApplyDefaultsToPreviewAndDoesNotDelete(t *testing.T) {
 	assertFileExists(t, target)
 }
 
+func TestCleanApplySkipsSystemAndContainerCandidates(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executor is unsupported on windows")
+	}
+	dir := t.TempDir()
+	systemPath := filepath.Join(dir, "system-cache")
+	containerPath := filepath.Join(dir, "container-cache")
+	writeFile(t, systemPath, "system")
+	writeFile(t, containerPath, "container")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	savePlan(t, planPath, []model.Candidate{
+		candidateForPath(t, systemPath, model.ScopeSystem),
+		candidateForPath(t, containerPath, model.ScopeContainer),
+	})
+
+	var out, errOut bytes.Buffer
+	if err := runWithIO([]string{"clean", "--plan", planPath, "--apply"}, &out, &errOut); err != nil {
+		t.Fatalf("clean apply should skip system/container candidates without error: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "would_delete=0") || !strings.Contains(out.String(), "deleted=0") || !strings.Contains(out.String(), "skipped=2") {
+		t.Fatalf("clean apply should skip both unauthorized candidates, got %q", out.String())
+	}
+	assertFileExists(t, systemPath)
+	assertFileExists(t, containerPath)
+}
+
 func TestPlanWritesFileFromTempHome(t *testing.T) {
 	home := tempHome(t)
 	writeFile(t, filepath.Join(home, ".cache", "pip", "http", "pkg.whl"), "wheel")
@@ -259,6 +287,36 @@ func writableDirPlan(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func savePlan(t *testing.T, path string, candidates []model.Candidate) {
+	t.Helper()
+	p, err := planner.Build("current-user", candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := planner.Save(path, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func candidateForPath(t *testing.T, path string, scope model.OwnerScope) model.Candidate {
+	t.Helper()
+	identity, err := safety.CaptureIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return model.Candidate{
+		ID:             filepath.Base(path),
+		Path:           path,
+		Risk:           model.RiskSafeAuto,
+		RegenerateCost: model.CostLow,
+		OwnerScope:     scope,
+		ActiveState:    model.ActiveInactive,
+		ActionType:     model.ActionPath,
+		Action:         filepath.Clean(path),
+		Identity:       identity,
+	}
 }
 
 func setPlanLoadRootModeForTest(root bool) func() {

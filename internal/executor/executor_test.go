@@ -131,6 +131,8 @@ func TestApplySkipsNonExecutableRisksAndActions(t *testing.T) {
 		{name: "review", change: func(c model.Candidate) model.Candidate { c.Risk = model.RiskReview; return c }},
 		{name: "protected", change: func(c model.Candidate) model.Candidate { c.Risk = model.RiskProtected; return c }},
 		{name: "blocked", change: func(c model.Candidate) model.Candidate { c.Risk = model.RiskBlocked; return c }},
+		{name: "system scope", change: func(c model.Candidate) model.Candidate { c.OwnerScope = model.ScopeSystem; return c }},
+		{name: "container scope", change: func(c model.Candidate) model.Candidate { c.OwnerScope = model.ScopeContainer; return c }},
 		{name: "action none", change: func(c model.Candidate) model.Candidate { c.ActionType = model.ActionNone; return c }},
 		{name: "command action", change: func(c model.Candidate) model.Candidate {
 			c.ActionType = model.ActionCommand

@@ -77,7 +77,7 @@ func (c Candidate) DefaultExecutable() bool {
 	return c.Risk == RiskSafeAuto &&
 		c.RegenerateCost == CostLow &&
 		c.ActiveState == ActiveInactive &&
-		(c.OwnerScope == ScopeCurrentUser || c.OwnerScope == ScopeSystem || c.OwnerScope == ScopeContainer)
+		c.OwnerScope == ScopeCurrentUser
 }
 
 type Plan struct {

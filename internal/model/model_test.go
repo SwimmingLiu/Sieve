@@ -27,15 +27,6 @@ func TestProtectedAndBlockedNeverDefaultExecutable(t *testing.T) {
 	}
 }
 
-func TestDefaultExecutableAllowsSafeOwnedScopes(t *testing.T) {
-	for _, scope := range []OwnerScope{ScopeCurrentUser, ScopeSystem, ScopeContainer} {
-		c := Candidate{Risk: RiskSafeAuto, RegenerateCost: CostLow, ActiveState: ActiveInactive, OwnerScope: scope}
-		if !c.DefaultExecutable() {
-			t.Fatalf("%s should be default executable when other gates pass", scope)
-		}
-	}
-}
-
 func TestDefaultExecutableFailsClosedForUnsafeBranches(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -44,6 +35,14 @@ func TestDefaultExecutableFailsClosedForUnsafeBranches(t *testing.T) {
 		{
 			name:      "other user scope",
 			candidate: Candidate{Risk: RiskSafeAuto, RegenerateCost: CostLow, ActiveState: ActiveInactive, OwnerScope: ScopeOtherUser},
+		},
+		{
+			name:      "system scope without explicit authorization",
+			candidate: Candidate{Risk: RiskSafeAuto, RegenerateCost: CostLow, ActiveState: ActiveInactive, OwnerScope: ScopeSystem},
+		},
+		{
+			name:      "container scope without explicit authorization",
+			candidate: Candidate{Risk: RiskSafeAuto, RegenerateCost: CostLow, ActiveState: ActiveInactive, OwnerScope: ScopeContainer},
 		},
 		{
 			name:      "active state",
