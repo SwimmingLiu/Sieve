@@ -97,6 +97,42 @@ func TestApplySkipsNonExecutableRisksAndActions(t *testing.T) {
 	}
 }
 
+func TestPreviewReportsExecutableAndSkippedCandidatesFromAuditablePlan(t *testing.T) {
+	dir := t.TempDir()
+	executable := writeFile(t, filepath.Join(dir, "safe"))
+	review := writeFile(t, filepath.Join(dir, "review"))
+	protected := writeFile(t, filepath.Join(dir, "protected"))
+	blocked := writeFile(t, filepath.Join(dir, "blocked"))
+
+	reviewCandidate := safePathCandidate(t, review)
+	reviewCandidate.Risk = model.RiskReview
+	protectedCandidate := safePathCandidate(t, protected)
+	protectedCandidate.Risk = model.RiskProtected
+	blockedCandidate := safePathCandidate(t, blocked)
+	blockedCandidate.Risk = model.RiskBlocked
+
+	res := Execute(model.Plan{Candidates: []model.Candidate{
+		safePathCandidate(t, executable),
+		reviewCandidate,
+		protectedCandidate,
+		blockedCandidate,
+	}}, Options{Preview: true})
+
+	if len(res.Errors) != 0 {
+		t.Fatalf("preview errors: %v", res.Errors)
+	}
+	if got := len(res.WouldDelete); got != 1 || res.WouldDelete[0] != executable {
+		t.Fatalf("expected only executable candidate in would-delete, got %#v", res.WouldDelete)
+	}
+	if got := len(res.Skipped); got != 3 {
+		t.Fatalf("expected review/protected/blocked to be skipped, got %#v", res.Skipped)
+	}
+	assertExists(t, executable)
+	assertExists(t, review)
+	assertExists(t, protected)
+	assertExists(t, blocked)
+}
+
 func TestApplyRejectsSymlinkAndUnsafePath(t *testing.T) {
 	dir := t.TempDir()
 	target := writeFile(t, filepath.Join(dir, "target"))

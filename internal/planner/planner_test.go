@@ -11,7 +11,7 @@ import (
 	"github.com/swimmingliu/sieve/internal/model"
 )
 
-func TestBuildPlanAddsHashAndFiltersToExecutablePathActions(t *testing.T) {
+func TestBuildPlanAddsHashAndPreservesAllCandidates(t *testing.T) {
 	candidates := []model.Candidate{
 		executableCandidate("safe-path", "/home/alice/.cache/pip/http/pkg.whl"),
 		{
@@ -89,11 +89,13 @@ func TestBuildPlanAddsHashAndFiltersToExecutablePathActions(t *testing.T) {
 	if p.SchemaVersion != SchemaVersion || p.PlanHash == "" || p.ConfigHash != "config-sha" {
 		t.Fatalf("missing plan metadata: %#v", p)
 	}
-	if len(p.Candidates) != 1 {
-		t.Fatalf("expected only executable path candidates, got %d: %#v", len(p.Candidates), p.Candidates)
+	if len(p.Candidates) != len(candidates) {
+		t.Fatalf("expected all candidates in auditable plan, got %d want %d: %#v", len(p.Candidates), len(candidates), p.Candidates)
 	}
-	if p.Candidates[0].ID != "safe-path" {
-		t.Fatalf("unexpected candidate in executable plan: %#v", p.Candidates[0])
+	for i := range candidates {
+		if p.Candidates[i].ID != candidates[i].ID {
+			t.Fatalf("candidate %d changed or reordered: got %q want %q", i, p.Candidates[i].ID, candidates[i].ID)
+		}
 	}
 }
 

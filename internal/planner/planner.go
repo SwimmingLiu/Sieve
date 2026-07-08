@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/swimmingliu/sieve/internal/model"
@@ -31,7 +30,7 @@ func Build(scope string, candidates []model.Candidate, configHash ...string) (mo
 		CreatedByUID:  os.Getuid(),
 		Scope:         scope,
 		ConfigHash:    hash,
-		Candidates:    executablePathCandidates(candidates),
+		Candidates:    append([]model.Candidate(nil), candidates...),
 	}
 	p.PlanHash = hashPlan(p)
 	return p, nil
@@ -73,20 +72,6 @@ func Load(path string, rootMode bool) (model.Plan, error) {
 		return model.Plan{}, fmt.Errorf("plan hash mismatch")
 	}
 	return p, nil
-}
-
-func executablePathCandidates(candidates []model.Candidate) []model.Candidate {
-	out := make([]model.Candidate, 0, len(candidates))
-	for _, candidate := range candidates {
-		if candidate.DefaultExecutable() && candidate.ActionType == model.ActionPath && actionMatchesPath(candidate) {
-			out = append(out, candidate)
-		}
-	}
-	return out
-}
-
-func actionMatchesPath(candidate model.Candidate) bool {
-	return candidate.Action != "" && filepath.Clean(candidate.Action) == filepath.Clean(candidate.Path)
 }
 
 func hashPlan(p model.Plan) string {
