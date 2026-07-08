@@ -85,6 +85,18 @@ func scan(path string) error {
 GO
 expect_fail "$bad_spaced_remove_case" "destructive file APIs are only allowed"
 
+bad_spaced_remove_file_case="$(new_case rejects_spaced_remove_outside_executor)"
+cat >"$bad_spaced_remove_file_case/internal/scanner/home.go" <<'GO'
+package scanner
+
+import "os"
+
+func scan(path string) error {
+	return os.Remove (path)
+}
+GO
+expect_fail "$bad_spaced_remove_file_case" "destructive file APIs are only allowed"
+
 bad_shell_case="$(new_case rejects_shell_command_execution)"
 cat >"$bad_shell_case/internal/executor/shell.go" <<'GO'
 package executor
@@ -96,6 +108,22 @@ func run(script string) error {
 }
 GO
 expect_fail "$bad_shell_case" "shell-based command execution is forbidden"
+
+bad_multiline_shell_case="$(new_case rejects_multiline_shell_command_execution)"
+cat >"$bad_multiline_shell_case/internal/executor/shell.go" <<'GO'
+package executor
+
+import "os/exec"
+
+func run(script string) error {
+	return exec.Command(
+		"sh",
+		"-c",
+		script,
+	).Run()
+}
+GO
+expect_fail "$bad_multiline_shell_case" "shell-based command execution is forbidden"
 
 bad_shell_context_case="$(new_case rejects_shell_command_context_execution)"
 cat >"$bad_shell_context_case/internal/executor/shell_context.go" <<'GO'
@@ -111,6 +139,26 @@ func run(ctx context.Context, script string) error {
 }
 GO
 expect_fail "$bad_shell_context_case" "shell-based command execution is forbidden"
+
+bad_multiline_shell_context_case="$(new_case rejects_multiline_shell_command_context_execution)"
+cat >"$bad_multiline_shell_context_case/internal/executor/shell_context.go" <<'GO'
+package executor
+
+import (
+	"context"
+	"os/exec"
+)
+
+func run(ctx context.Context, script string) error {
+	return exec.CommandContext(
+		ctx,
+		"sh",
+		"-c",
+		script,
+	).Run()
+}
+GO
+expect_fail "$bad_multiline_shell_context_case" "shell-based command execution is forbidden"
 
 bad_cmd_exec_case="$(new_case rejects_cmd_exec_import)"
 cat >"$bad_cmd_exec_case/internal/cmd/run.go" <<'GO'

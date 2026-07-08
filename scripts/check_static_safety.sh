@@ -29,7 +29,7 @@ if [[ -n "$bad_remove" ]]; then
 fi
 
 bad_shell=$(
-  rg --line-number --glob '*.go' 'exec\.Command\s*\(\s*"((/usr)?/bin/)?(sh|bash|zsh|dash|fish|ksh)"|exec\.CommandContext\s*\(\s*[^,]+,\s*"((/usr)?/bin/)?(sh|bash|zsh|dash|fish|ksh)"' "${search_roots[@]}" 2>/dev/null || true
+  rg --multiline --line-number --glob '*.go' 'exec\.Command\s*\(\s*"((/usr)?/bin/)?(sh|bash|zsh|dash|fish|ksh)"|exec\.CommandContext\s*\(\s*[^,]+,\s*"((/usr)?/bin/)?(sh|bash|zsh|dash|fish|ksh)"' "${search_roots[@]}" 2>/dev/null || true
 )
 if [[ -n "$bad_shell" ]]; then
   echo "shell-based command execution is forbidden:" >&2
