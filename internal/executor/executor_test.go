@@ -26,6 +26,42 @@ func TestPreviewDoesNotDeleteAndReportsWouldDelete(t *testing.T) {
 	assertExists(t, path)
 }
 
+func TestPreviewApplyCombinationDoesNotDelete(t *testing.T) {
+	path := writeFile(t, filepath.Join(t.TempDir(), "cache"))
+	plan := model.Plan{Candidates: []model.Candidate{safePathCandidate(t, path)}}
+
+	res := Execute(plan, Options{Preview: true, Apply: true})
+
+	if len(res.Errors) != 0 {
+		t.Fatalf("preview+apply errors: %v", res.Errors)
+	}
+	if len(res.Deleted) != 0 {
+		t.Fatalf("preview+apply must not delete, got %#v", res.Deleted)
+	}
+	if got := len(res.WouldDelete); got != 1 || res.WouldDelete[0] != path {
+		t.Fatalf("expected preview would-delete for %q, got %#v", path, res.WouldDelete)
+	}
+	assertExists(t, path)
+}
+
+func TestDefaultOptionsDoNotDelete(t *testing.T) {
+	path := writeFile(t, filepath.Join(t.TempDir(), "cache"))
+	plan := model.Plan{Candidates: []model.Candidate{safePathCandidate(t, path)}}
+
+	res := Execute(plan, Options{})
+
+	if len(res.Errors) != 0 {
+		t.Fatalf("default execute errors: %v", res.Errors)
+	}
+	if len(res.Deleted) != 0 {
+		t.Fatalf("default options must not delete, got %#v", res.Deleted)
+	}
+	if got := len(res.WouldDelete); got != 1 || res.WouldDelete[0] != path {
+		t.Fatalf("expected default would-delete for %q, got %#v", path, res.WouldDelete)
+	}
+	assertExists(t, path)
+}
+
 func TestApplyDeletesSafeAutoPath(t *testing.T) {
 	path := writeFile(t, filepath.Join(t.TempDir(), "cache"))
 	plan := model.Plan{Candidates: []model.Candidate{safePathCandidate(t, path)}}
@@ -55,6 +91,35 @@ func TestApplyRejectsIdentityMismatch(t *testing.T) {
 		t.Fatalf("identity mismatch must be an error")
 	}
 	assertExists(t, path)
+}
+
+func TestRemoveViaQuarantineKeepsQuarantineWhenPostRenameIdentityChanges(t *testing.T) {
+	parent := t.TempDir()
+	path := writeFile(t, filepath.Join(parent, "cache"))
+	candidate := safePathCandidate(t, path)
+
+	err := removeViaQuarantineWithHook(candidate, func(original, target string) error {
+		if original != path {
+			t.Fatalf("unexpected original path %q", original)
+		}
+		if err := os.Remove(target); err != nil {
+			return err
+		}
+		return os.WriteFile(target, []byte("replacement"), 0600)
+	})
+
+	if err == nil {
+		t.Fatalf("post-rename identity mismatch must be an error")
+	}
+	assertMissing(t, path)
+	targets, err := filepath.Glob(filepath.Join(parent, ".sieve-delete-*", "target"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(targets) != 1 {
+		t.Fatalf("expected one retained quarantine target, got %#v", targets)
+	}
+	assertExists(t, targets[0])
 }
 
 func TestApplySkipsNonExecutableRisksAndActions(t *testing.T) {

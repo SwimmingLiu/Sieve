@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/swimmingliu/sieve/internal/model"
 	"github.com/swimmingliu/sieve/internal/safety"
@@ -38,7 +39,7 @@ func Execute(plan model.Plan, opts Options) Result {
 			res.Errors = append(res.Errors, err)
 			continue
 		}
-		if err := removeViaQuarantine(candidate.Path); err != nil {
+		if err := removeViaQuarantine(candidate); err != nil {
 			res.Errors = append(res.Errors, err)
 			continue
 		}
@@ -71,8 +72,12 @@ func validateFinalDeletion(candidate model.Candidate) error {
 	return nil
 }
 
-func removeViaQuarantine(path string) error {
-	cleaned := filepath.Clean(path)
+func removeViaQuarantine(candidate model.Candidate) error {
+	return removeViaQuarantineWithHook(candidate, nil)
+}
+
+func removeViaQuarantineWithHook(candidate model.Candidate, afterRename func(original, target string) error) error {
+	cleaned := filepath.Clean(candidate.Path)
 	parent := filepath.Dir(cleaned)
 	qdir, err := os.MkdirTemp(parent, ".sieve-delete-*")
 	if err != nil {
@@ -83,5 +88,46 @@ func removeViaQuarantine(path string) error {
 		_ = os.Remove(qdir)
 		return err
 	}
+	if afterRename != nil {
+		if err := afterRename(cleaned, target); err != nil {
+			return err
+		}
+	}
+	if err := validateQuarantineTarget(qdir, target, candidate.Identity); err != nil {
+		return err
+	}
 	return os.RemoveAll(qdir)
+}
+
+func validateQuarantineTarget(qdir, target string, expected *model.FileIdentity) error {
+	if !isWithinDir(qdir, target) {
+		return fmt.Errorf("quarantine target escaped quarantine directory: %s", target)
+	}
+	info, err := os.Lstat(target)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to delete quarantined symlink: %s", target)
+	}
+	if err := safety.ValidateIdentity(target, expected); err != nil {
+		return err
+	}
+	return nil
+}
+
+func isWithinDir(dir, path string) bool {
+	dirAbs, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	pathAbs, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(dirAbs, pathAbs)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
