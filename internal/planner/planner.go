@@ -50,7 +50,7 @@ func Save(path string, p model.Plan) error {
 
 func Load(path string, rootMode bool) (model.Plan, error) {
 	if rootMode {
-		if err := validatePlanFile(path); err != nil {
+		if err := validateRootOwnedPlanFile(path); err != nil {
 			return model.Plan{}, err
 		}
 	}
@@ -97,18 +97,4 @@ func unmarshalPlan(data []byte, p *model.Plan) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(p)
-}
-
-func validatePlanFile(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("plan must not be symlink: %s", path)
-	}
-	if info.Mode().Perm()&0022 != 0 {
-		return fmt.Errorf("plan is group/world writable: %s", path)
-	}
-	return nil
 }

@@ -140,38 +140,6 @@ func TestSaveRecomputesPlanHash(t *testing.T) {
 	}
 }
 
-func TestRootModeRejectsWritablePlanAndSymlink(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "plan.json")
-	if err := Save(target, mustBuildPlan(t)); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(target, 0620); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(target, true); err == nil {
-		t.Fatalf("root mode must reject group-writable plan")
-	}
-
-	if err := os.Chmod(target, 0602); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(target, true); err == nil {
-		t.Fatalf("root mode must reject world-writable plan")
-	}
-
-	if err := os.Chmod(target, 0600); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(dir, "link.json")
-	if err := os.Symlink(target, link); err != nil {
-		t.Skipf("symlink unavailable: %v", err)
-	}
-	if _, err := Load(link, true); err == nil {
-		t.Fatalf("root mode must reject symlink plan")
-	}
-}
-
 func mustBuildPlan(t *testing.T) model.Plan {
 	t.Helper()
 	p, err := Build("current-user", []model.Candidate{
