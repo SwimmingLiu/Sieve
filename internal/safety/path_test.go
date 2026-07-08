@@ -1,6 +1,6 @@
-//go:build linux
+//go:build !windows
 
-// Sieve's first CLI core targets Linux research and ops server paths.
+// Sieve supports Unix-style server paths for Linux deployment and macOS development/testing; Windows is unsupported.
 package safety
 
 import (
