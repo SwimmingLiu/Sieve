@@ -174,3 +174,72 @@ func TestSymlinkToBlockedPathIsBlockedBySafetyBoundary(t *testing.T) {
 		t.Fatalf("symlink to blocked path risk = %s, want %s", candidate.Risk, model.RiskBlocked)
 	}
 }
+
+func TestSymlinkFromSafeCacheToProtectedPathIsBlocked(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "project", "checkpoints")
+	if err := os.MkdirAll(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(dir, ".cache", "pip", "http")
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(cache, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	candidate := Classify(link, nil)
+
+	if candidate.Risk != model.RiskBlocked {
+		t.Fatalf("safe-cache symlink to protected path risk = %s, want %s", candidate.Risk, model.RiskBlocked)
+	}
+}
+
+func TestBrokenSymlinkInSafeCacheIsBlocked(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), ".cache", "pip", "http")
+	if err := os.MkdirAll(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(cache, "broken")
+	if err := os.Symlink(filepath.Join(cache, "missing-target"), link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	candidate := Classify(link, nil)
+
+	if candidate.Risk != model.RiskBlocked {
+		t.Fatalf("broken symlink in safe cache risk = %s, want %s", candidate.Risk, model.RiskBlocked)
+	}
+}
+
+func TestProtectedCacheAndEnvRootsAreProtected(t *testing.T) {
+	for _, path := range []string{
+		"/home/alice/.cache/huggingface",
+		"/home/alice/miniconda3/envs",
+		"/home/alice/anaconda3/envs",
+	} {
+		candidate := Classify(path, nil)
+		if candidate.Risk != model.RiskProtected {
+			t.Fatalf("%s risk = %s, want %s", path, candidate.Risk, model.RiskProtected)
+		}
+	}
+}
+
+func TestSensitiveHomePathsAreBlocked(t *testing.T) {
+	for _, path := range []string{
+		"/home/alice/.ssh",
+		"/home/alice/.gnupg/private-keys-v1.d",
+		"/home/alice/.kube/config",
+		"/home/alice/.local/share/keyrings/login.keyring",
+		"/home/alice/.config/gh/hosts.yml",
+		"/home/alice/project/credentials.json",
+		"/home/alice/project/secret-store/token",
+	} {
+		candidate := Classify(path, nil)
+		if candidate.Risk != model.RiskBlocked {
+			t.Fatalf("%s risk = %s, want %s", path, candidate.Risk, model.RiskBlocked)
+		}
+	}
+}

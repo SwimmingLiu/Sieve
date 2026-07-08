@@ -22,7 +22,7 @@ func Classify(filePath string, extra []model.Rule) model.Candidate {
 		Evidence:       []string{"built-in:default-review"},
 	}
 
-	if isBlockedPathOrSymlink(filePath, cleaned) {
+	if isBlockedPathOrSymlink(filePath, cleaned) || isSensitive(cleaned) {
 		return withClassification(candidate, model.RiskBlocked, model.CostHigh, "built-in:blocked-path")
 	}
 
@@ -81,21 +81,26 @@ func isBlockedPathOrSymlink(original, cleaned string) bool {
 	}
 
 	target, err := os.Readlink(original)
-	if err == nil {
-		target = toSlash(target)
-		if !strings.HasPrefix(target, "/") {
-			target = path.Join(path.Dir(cleaned), target)
-		}
-		if isBlocked(path.Clean(target)) {
-			return true
-		}
+	if err != nil {
+		return true
+	}
+	target = toSlash(target)
+	if !strings.HasPrefix(target, "/") {
+		target = path.Join(path.Dir(cleaned), target)
+	}
+	if isUnsafeTarget(path.Clean(target)) {
+		return true
 	}
 
 	resolved, err := filepath.EvalSymlinks(original)
 	if err != nil {
-		return false
+		return true
 	}
-	return isBlocked(path.Clean(toSlash(resolved)))
+	return isUnsafeTarget(path.Clean(toSlash(resolved)))
+}
+
+func isUnsafeTarget(filePath string) bool {
+	return isBlocked(filePath) || isProtected(filePath) || isSensitive(filePath)
 }
 
 func isBlocked(filePath string) bool {
@@ -134,13 +139,13 @@ func isProtected(filePath string) bool {
 		}
 	}
 
-	if containsPathSegment(filePath, "/.cache/huggingface/") ||
-		containsPathSegment(filePath, "/huggingface/hub/") ||
-		containsPathSegment(filePath, "/huggingface/datasets/") ||
-		containsPathSegment(filePath, "/.conda/envs/") ||
-		containsPathSegment(filePath, "/conda/envs/") ||
-		containsPathSegment(filePath, "/miniconda3/envs/") ||
-		containsPathSegment(filePath, "/anaconda3/envs/") ||
+	if containsPathTree(filePath, "/.cache/huggingface") ||
+		containsPathTree(filePath, "/huggingface/hub") ||
+		containsPathTree(filePath, "/huggingface/datasets") ||
+		containsPathTree(filePath, "/.conda/envs") ||
+		containsPathTree(filePath, "/conda/envs") ||
+		containsPathTree(filePath, "/miniconda3/envs") ||
+		containsPathTree(filePath, "/anaconda3/envs") ||
 		hasAnyComponent(components, ".venv", "venv", "virtualenv", "env") {
 		return true
 	}
@@ -151,6 +156,28 @@ func isProtected(filePath string) bool {
 		}
 	}
 
+	return false
+}
+
+func isSensitive(filePath string) bool {
+	components := pathComponents(filePath)
+	if hasAnyComponent(components, ".ssh", ".gnupg", ".kube", ".aws", ".azure", ".docker", "keyrings", "keychain", "secret-store", "secrets") {
+		return true
+	}
+	if hasAdjacentComponents(components, ".config", "gh") {
+		return true
+	}
+	for _, component := range components {
+		name := strings.ToLower(component)
+		if strings.Contains(name, "credential") ||
+			strings.Contains(name, "keyring") ||
+			strings.Contains(name, "secret") ||
+			name == "id_rsa" ||
+			name == "id_ed25519" ||
+			name == "known_hosts" {
+			return true
+		}
+	}
 	return false
 }
 
@@ -243,6 +270,12 @@ func toSlash(filePath string) string {
 
 func containsPathSegment(filePath, segment string) bool {
 	return strings.Contains(filePath, segment)
+}
+
+func containsPathTree(filePath, tree string) bool {
+	filePath = strings.TrimRight(filePath, "/")
+	tree = strings.TrimRight(tree, "/")
+	return strings.Contains(filePath+"/", tree+"/")
 }
 
 func pathComponents(filePath string) []string {
