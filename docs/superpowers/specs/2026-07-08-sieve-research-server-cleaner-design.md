@@ -33,7 +33,7 @@ Sieve 不追求一次释放最多空间。它要做的是找出可回收空间�
 - 可选的 Docker 检查。
 - 终端摘要、JSON 报告和 Markdown 报告。
 - protected 和 allow 规则管理。
-- dry-run 计划和可审计执行。
+- preview 计划和可审计执行。
 
 第一版不做：
 
@@ -65,11 +65,13 @@ sieve doctor
 sieve scan
 sieve plan
 sieve clean
-sieve clean --dry-run
+sieve clean --preview
 sieve clean --apply
 ```
 
-`sieve clean` 在交互式终端中先展示清理计划，再要求用户确认。确认后只执行符合自动清理条件的 `safe-auto` 项。非交互环境中，`sieve clean` 默认拒绝执行，并提示使用 `--dry-run` 或 `--apply`。`--apply` 表示跳过交互确认，主要用于 cron、CI 和运维脚本。
+`sieve clean` 在交互式终端中先展示清理计划，再要求用户确认。确认后只执行符合自动清理条件的 `safe-auto` 项。非交互环境中，`sieve clean` 默认拒绝执行，并提示使用 `--preview` 或 `--apply`。`--preview` 只展示计划，不修改文件；`--apply` 表示跳过交互确认，主要用于 cron、CI 和运维脚本。
+
+`--dry-run` 可以作为 `--preview` 的兼容别名保留，但文档和帮助信息优先展示 `--preview`。这个名字更贴近 Sieve 的产品语义：先看计划，再决定是否执行。
 
 管理员模式必须显式开启：
 
@@ -77,7 +79,7 @@ sieve clean --apply
 sudo sieve scan --user alice
 sudo sieve scan --all-users
 sudo sieve plan --all-users
-sudo sieve clean --all-users --dry-run
+sudo sieve clean --all-users --preview
 ```
 
 真正跨用户删除要再加一层授权：
@@ -370,7 +372,7 @@ PathAction
 `CommandAction` 也必须有安全边界，不能因为使用官方命令就跳过规则：
 
 - 每个命令必须来自内置 allowlist。
-- 每个命令要声明作用范围、执行用户、环境变量、dry-run 或估算方式。
+- 每个命令要声明作用范围、执行用户、环境变量、preview 或估算方式。
 - root 处理用户缓存时，不能默认以 root 的 HOME 执行用户级命令；需要切换到目标用户上下文，或降级为 PathAction。
 - Docker、apt、journalctl 这类系统命令只能在对应模块显式启用且策略允许时执行。
 - 命令探测失败、版本不支持、输出不可解析时，不执行清理，候选项降级为 review。
@@ -474,7 +476,7 @@ Markdown 输出面向管理员报告、工单、邮件和聊天系统。
 
 - 构造 alice、bob 这样的 fake home。
 - 构造 pip、conda、HuggingFace、wandb、项目目录和 Docker-like fixture。
-- dry-run 不修改任何文件。
+- preview 不修改任何文件。
 - `clean --apply` 只删除符合条件的 `safe-auto`。
 - protected 和 blocked fixture 永远不删除。
 - admin `--all-users` 默认不删除 other-user 路径，除非显式授权。
