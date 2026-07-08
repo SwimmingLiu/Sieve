@@ -1,51 +1,51 @@
-# Sieve Research Server Cleaner Design
+# Sieve 科研服务器清理工具设计
 
-Date: 2026-07-08
+日期：2026-07-08
 
-## Goal
+## 目标
 
-Sieve is a conservative Linux disk governance tool for research and operations servers. It learns from Mole's safety-first maintenance model, but targets multi-user Linux systems where scientific data, model weights, experiment outputs, environments, and container assets can be expensive or impossible to recreate.
+Sieve 是一个面向 Linux 科研服务器和常见运维服务器的磁盘治理工具。它借鉴 Mole 的安全优先思路，但不照搬 macOS 清理逻辑。科研服务器上的数据集、模型权重、实验输出、虚拟环境和容器资产，很多时候恢复成本很高，有些甚至无法恢复。因此，Sieve 的第一原则不是多删，而是先判断清楚。
 
-The first version focuses on a Go CLI. The CLI becomes the stable core for later TUI and Web interfaces.
+第一版先做 Go CLI。CLI 提供稳定的扫描、规则、计划、执行和报告能力，后续 TUI 和 Web 都复用这套内核。
 
-## Product Principles
+## 产品原则
 
-Sieve does not optimize for deleting the most data. It optimizes for finding reclaimable space, explaining risk, and executing only actions that are low risk and auditable.
+Sieve 不追求一次释放最多空间。它要做的是找出可回收空间，解释风险，并且只执行低风险、可审计的清理动作。
 
-Core principles:
+基本原则：
 
-- Default to observe and plan.
-- Deletion requires explicit apply.
-- Cross-user deletion requires a second explicit authorization.
-- Docker deletion must be explicitly enabled.
-- Research assets are protected by default.
-- All destructive actions are logged.
-- Direct deletion is a fallback; official cleanup commands are preferred.
+- 默认只观察和生成计划。
+- 删除必须显式加 `--apply`。
+- 跨用户删除需要第二层显式授权。
+- Docker 清理必须显式启用。
+- 科研资产默认保护。
+- 所有破坏性动作都写审计日志。
+- 能调用官方清理命令时，不直接 `rm`。
 
-## Scope
+## 范围
 
-The first version supports:
+第一版支持：
 
-- Current-user scans by default.
-- Root/admin scans for selected users or all users.
-- Research and development caches under user homes.
-- Ubuntu/Debian system cache support.
-- Optional Docker inspection.
-- JSON, Markdown, and terminal report output.
-- Rule management for protected and allowed paths.
-- Dry-run planning and auditable execution.
+- 默认扫描当前用户。
+- root/admin 显式扫描指定用户或所有用户。
+- 用户 HOME 下的科研缓存和开发缓存。
+- Ubuntu/Debian 系统缓存清理。
+- 可选的 Docker 检查。
+- 终端摘要、JSON 报告和 Markdown 报告。
+- protected 和 allow 规则管理。
+- dry-run 计划和可审计执行。
 
-The first version does not include:
+第一版不做：
 
-- TUI implementation.
-- Web dashboard.
-- Automatic deletion of other users' home cache by default.
-- Automatic cleanup of models, datasets, environments, experiment outputs, or Docker named volumes.
-- Broad cross-distribution system cleanup beyond Ubuntu/Debian.
+- TUI 实现。
+- Web 面板。
+- 默认删除其他用户 HOME 下的缓存。
+- 自动清理模型、数据集、虚拟环境、实验输出或 Docker named volume。
+- Ubuntu/Debian 之外的系统层深度清理。
 
-## Command Model
+## 命令设计
 
-Sieve commands are organized around the lifecycle of a cleanup decision.
+命令围绕一次清理决策的生命周期组织。
 
 ```bash
 sieve scan
@@ -59,7 +59,7 @@ sieve rules
 sieve doctor
 ```
 
-Default user mode:
+普通用户模式：
 
 ```bash
 sieve scan
@@ -68,7 +68,7 @@ sieve clean --dry-run
 sieve clean --apply
 ```
 
-Admin mode is explicit:
+管理员模式必须显式开启：
 
 ```bash
 sudo sieve scan --user alice
@@ -77,13 +77,13 @@ sudo sieve plan --all-users
 sudo sieve clean --all-users --dry-run
 ```
 
-Cross-user deletion needs an additional flag:
+真正跨用户删除要再加一层授权：
 
 ```bash
 sudo sieve clean --all-users --apply-user-cache --apply
 ```
 
-Docker is opt-in:
+Docker 默认不启用：
 
 ```bash
 sieve scan --module docker
@@ -91,40 +91,40 @@ sieve plan --module docker
 sieve clean --module docker --apply
 ```
 
-## Architecture
+## 架构
 
-Sieve is a single Go binary with modular internal packages.
+Sieve 是一个 Go 单二进制，内部按职责拆包。
 
 ```text
 cmd/sieve
-  CLI entrypoint and presentation glue.
+  CLI 入口，只处理参数和展示。
 
 internal/scanner
-  Discovers files, directories, caches, container objects, and system cleanup candidates.
+  发现文件、目录、缓存、容器对象和系统清理候选项。
 
 internal/rules
-  Classifies scan candidates using built-in, user, admin, and project rules.
+  根据内置规则、用户规则、管理员规则和项目规则给候选项分级。
 
 internal/planner
-  Builds cleanup plans, deduplicates candidates, estimates reclaimable space, and records evidence.
+  生成清理计划，去重，估算可释放空间，并记录判断依据。
 
 internal/executor
-  Executes command actions and path actions through the safety layer.
+  执行命令动作和路径动作，所有动作都必须经过 safety。
 
 internal/safety
-  Validates paths, permissions, symlinks, blocked directories, active usage, and cross-user policy.
+  做路径校验、权限边界、符号链接检查、blocked 目录检查、活跃使用检查和跨用户策略检查。
 
 internal/report
-  Renders terminal tables, JSON, and Markdown reports.
+  输出终端表格、JSON 和 Markdown。
 
 internal/history
-  Stores local audit logs.
+  保存本地审计日志。
 
 internal/config
-  Loads and merges built-in, admin, user, and project rules.
+  加载并合并内置、管理员、用户和项目配置。
 ```
 
-Data flow:
+数据流：
 
 ```text
 Scanner -> Candidate -> Rules -> Plan -> Executor -> History
@@ -132,122 +132,122 @@ Scanner -> Candidate -> Rules -> Plan -> Executor -> History
                       Report
 ```
 
-## Scanner Modules
+## 扫描模块
 
-The first version has four scanner families.
+第一版先做四类扫描。
 
 ```text
 home-scanner
-  Scans the current user's home, or selected home directories in admin mode.
+  扫描当前用户 HOME；管理员模式下可以扫描指定用户或多个用户的 HOME。
 
 research-scanner
-  Detects conda, pip, uv, Jupyter, HuggingFace, PyTorch, TensorFlow, wandb, R, Julia, and MATLAB cache patterns.
+  识别 conda、pip、uv、Jupyter、HuggingFace、PyTorch、TensorFlow、wandb、R、Julia、MATLAB 等缓存和资产。
 
 container-scanner
-  Detects Docker dangling images, build cache, stopped containers, unused images, and volumes.
+  识别 Docker dangling image、build cache、stopped container、unused image 和 volume。
 
 system-scanner
-  Detects Ubuntu/Debian apt cache, systemd journal cleanup opportunities, /tmp, /var/tmp, and suspicious log growth.
+  识别 Ubuntu/Debian 的 apt cache、systemd journal 清理机会、/tmp、/var/tmp 和异常增长日志。
 ```
 
-## Risk Model
+## 风险模型
 
-Each candidate has a primary risk class:
+每个候选项先给一个主风险等级。
 
 ```text
 safe-auto
-  Low-risk, reproducible, non-user-result data that may be cleaned when apply is explicit.
+  低风险、可再生、不是用户成果的数据。只有显式 --apply 后才会清理。
 
 review
-  Possibly cleanable, but needs user confirmation or configuration.
+  可能能清理，但需要用户确认或配置授权。
 
 protected
-  Report only. Never cleaned unless a user/admin explicitly changes the rule.
+  只报告，不清理。除非用户或管理员明确改规则。
 
 blocked
-  Hard refusal. The executor must not delete it even if a scanner or rule is wrong.
+  硬拒绝。即使扫描器或规则出错，执行层也不能删除。
 ```
 
-Each candidate also carries secondary dimensions:
+每个候选项还要带几个辅助维度。
 
 ```text
 regenerate_cost = low | medium | high | unknown
 owner_scope = current-user | other-user | system | container
 active_state = inactive | active | unknown
-evidence = matched rules, command availability, process references, config source
+evidence = 命中的规则、可用命令、进程引用、配置来源
 ```
 
-Default automatic execution is allowed only when all conditions are true:
+默认自动执行必须同时满足：
 
 ```text
 risk = safe-auto
 regenerate_cost = low
 active_state = inactive
-owner_scope = current-user or explicitly authorized system/container
-the cleanup command was run with --apply
+owner_scope = current-user，或明确授权的 system/container
+命令带了 --apply
 ```
 
-## Default Classification
+## 默认分级
 
-Default `safe-auto` candidates:
+默认 `safe-auto`：
 
-- pip and uv download caches, excluding virtual environments.
-- npm, pnpm, and yarn download caches, excluding `node_modules`.
-- Go build cache.
-- apt package cache on Ubuntu/Debian.
-- systemd journal vacuum through `journalctl`.
-- Docker dangling build cache and dangling images when the Docker module is explicitly enabled and objects are not referenced.
+- pip 和 uv 下载缓存，不包括虚拟环境。
+- npm、pnpm、yarn 下载缓存，不包括 `node_modules`。
+- Go build cache。
+- Ubuntu/Debian 的 apt package cache。
+- 通过 `journalctl` 做 systemd journal vacuum。
+- Docker 模块显式启用后，未被引用的 dangling build cache 和 dangling image。
 
-Default `review` candidates:
+默认 `review`：
 
-- Conda package cache, tarballs, and index cache.
-- Docker stopped containers.
-- Docker unused images.
-- Docker unused volumes.
-- Jupyter checkpoints.
-- wandb local run cache.
-- pytest, mypy, ruff, and pre-commit caches.
-- Project build artifacts such as `build`, `dist`, `target`, `.next/cache`, and `.turbo`.
-- `node_modules`.
-- Old temporary directories identified by admin policy.
+- Conda package cache、tarball 和 index cache。
+- Docker stopped container。
+- Docker unused image。
+- Docker unused volume。
+- Jupyter checkpoint。
+- wandb 本地 run cache。
+- pytest、mypy、ruff、pre-commit cache。
+- 项目构建产物，例如 `build`、`dist`、`target`、`.next/cache`、`.turbo`。
+- `node_modules`。
+- 管理员策略识别出的旧临时目录。
 
-Default `protected` candidates:
+默认 `protected`：
 
-- HuggingFace models and datasets.
-- PyTorch and TensorFlow model weights.
-- Conda environments and Python virtual environments.
-- Docker named volumes.
-- User project roots.
-- Research semantic directories: `data`, `datasets`, `raw`, `processed`, `annotations`, `labels`, `weights`, `checkpoints`, `results`, `outputs`, `runs`, `experiments`, `benchmark`, `baseline`, `pretrained`, `finetuned`, `tensorboard`, `lightning_logs`, `wandb/artifacts`, `slurm`, `sbatch`, and `jobout`.
-- Paths protected by config or project rules.
+- HuggingFace models 和 datasets。
+- PyTorch、TensorFlow 模型权重。
+- Conda env 和 Python virtualenv。
+- Docker named volume。
+- 用户项目根目录。
+- 科研语义目录：`data`、`datasets`、`raw`、`processed`、`annotations`、`labels`、`weights`、`checkpoints`、`results`、`outputs`、`runs`、`experiments`、`benchmark`、`baseline`、`pretrained`、`finetuned`、`tensorboard`、`lightning_logs`、`wandb/artifacts`、`slurm`、`sbatch`、`jobout`。
+- 被配置或项目规则保护的路径。
 
-Default `blocked` paths:
+默认 `blocked`：
 
-- `/`, `/bin`, `/boot`, `/dev`, `/etc`, `/home`, `/lib`, `/lib64`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/usr`, and `/var/lib`.
-- `~/.ssh`, `~/.gnupg`, `~/.kube`, keyring directories, secret stores, and credential files.
-- Default PostgreSQL, MySQL, Redis, and other database data directories.
-- Paths currently used by active critical processes.
-- Symlinks resolving to blocked or protected targets.
+- `/`、`/bin`、`/boot`、`/dev`、`/etc`、`/home`、`/lib`、`/lib64`、`/proc`、`/root`、`/run`、`/sbin`、`/sys`、`/usr`、`/var/lib`。
+- `~/.ssh`、`~/.gnupg`、`~/.kube`、keyring、secret store 和凭据文件。
+- PostgreSQL、MySQL、Redis 等数据库默认数据目录。
+- 正被关键进程使用的路径。
+- 解析后指向 blocked 或 protected 目标的符号链接。
 
-## Configuration
+## 配置
 
-Configuration is layered from lowest to highest priority:
+配置按层合并，越往下优先级越高。
 
 ```text
-built-in defaults
-admin config: /etc/sieve/config.toml
-user config: ~/.config/sieve/config.toml
-project config: .sieverc or .sieve.toml
-runtime CLI flags
+内置默认规则
+管理员配置：/etc/sieve/config.toml
+用户配置：~/.config/sieve/config.toml
+项目配置：.sieverc 或 .sieve.toml
+运行时 CLI 参数
 ```
 
-Rule precedence:
+规则优先级：
 
 ```text
 blocked > protected > project config > user/admin config > built-in default > CLI include flag
 ```
 
-Example config:
+示例：
 
 ```toml
 [policy]
@@ -278,11 +278,11 @@ value = "**/checkpoints/**"
 reason = "model checkpoints"
 ```
 
-## Rule Management
+## 规则管理
 
-Protected and allow rules are first-class product features. CLI, TUI, and Web must all use the same rule model.
+protected 和 allow 规则是核心能力，不是附属功能。CLI、TUI、Web 都要使用同一套规则模型。
 
-CLI commands:
+CLI：
 
 ```bash
 sieve protect add ~/datasets
@@ -299,7 +299,7 @@ sieve rules list
 sieve rules test ~/project/build
 ```
 
-Internal rule representation:
+内部规则对象：
 
 ```json
 {
@@ -317,81 +317,81 @@ Internal rule representation:
 }
 ```
 
-TUI and Web later expose the same actions as "Protect path", "Protect pattern", "Allow path", and "Allow pattern".
+后续 TUI 和 Web 也暴露同样的动作：保护路径、保护匹配符、允许路径、允许匹配符。这样不会出现 Web 添加的规则 CLI 不认识，或者 TUI 生成的规则无法被报告系统解释的问题。
 
-## Execution Safety
+## 执行安全
 
-Sieve executes plans, not raw scanner output. A cleanup plan can be written and later applied:
+Sieve 执行的是计划，不是扫描器刚吐出来的原始结果。
 
 ```bash
 sieve plan --out plan.json
 sieve clean --plan plan.json --apply
 ```
 
-Before execution, Sieve verifies:
+执行前必须检查：
 
-- Plan hash and schema version.
-- Sieve version compatibility.
-- Candidate paths still exist.
-- Risk classification still allows the action.
-- Active usage is still inactive.
-- Cross-user and Docker policies are explicitly authorized.
+- plan hash 和 schema version。
+- Sieve 版本兼容性。
+- 候选路径是否仍然存在。
+- 当前风险分级是否仍允许执行。
+- active_state 是否仍为 inactive。
+- 跨用户和 Docker 策略是否已经显式授权。
 
-Execution actions are split into:
+执行动作分两种：
 
 ```text
 CommandAction
-  Uses official cleanup tools such as pip, uv, apt, journalctl, docker, or conda.
+  调用官方工具，例如 pip、uv、apt、journalctl、docker、conda。
 
 PathAction
-  Deletes exact paths only after passing the safety validator.
+  删除明确路径。必须先通过 safety validator。
 ```
 
-All deletion paths must go through `internal/safety` and `internal/executor`. Scanner and rules packages must not call deletion APIs.
+所有删除都必须经过 `internal/safety` 和 `internal/executor`。`scanner` 和 `rules` 包不能调用删除 API。
 
-Safety validator requirements:
+安全校验要求：
 
-- Reject empty and relative paths.
-- Reject `..` path components.
-- Reject control characters.
-- Normalize and validate absolute paths.
-- Refuse blocked roots and protected paths.
-- Do not follow symlinks by default.
-- Reject symlink targets resolving into blocked or protected locations.
-- Check active process usage before deletion.
-- Prefer official cleanup commands over direct deletion.
+- 拒绝空路径和相对路径。
+- 拒绝包含 `..` 路径组件的路径。
+- 拒绝控制字符。
+- 规范化并校验绝对路径。
+- 拒绝 blocked root 和 protected 路径。
+- 默认不跟随符号链接。
+- 符号链接目标解析到 blocked 或 protected 时拒绝。
+- 删除前检查活跃进程使用。
+- 优先使用官方清理命令，直接删除只作为后备。
 
-Audit logs are required:
+审计日志必须写入：
 
 ```text
-user mode: ~/.local/state/sieve/history.jsonl
-root mode: /var/log/sieve/history.jsonl
+用户模式：~/.local/state/sieve/history.jsonl
+root 模式：/var/log/sieve/history.jsonl
 ```
 
-Each log entry records actor, time, command, scope, plan hash, action, rule evidence, result, error, and estimated reclaimed bytes.
+每条日志记录 actor、时间、命令、扫描范围、plan hash、动作、规则依据、执行结果、错误和估算释放空间。
 
-## Privacy
+## 隐私
 
-Root scans can expose private user paths. Reports should support privacy modes:
+root 扫描可能暴露用户私有路径。报告需要支持三种隐私模式。
 
 ```text
 path
-  Full paths. Default for current-user mode.
+  显示完整路径。当前用户模式默认使用。
 
 owner-summary
-  Aggregate by owner and module. Useful for admin dashboards.
+  按用户和模块聚合。root 模式默认使用。
 
 redacted
-  Redact path components after the user home or configured project root.
+  在用户 HOME 或配置的项目根之后隐藏路径细节。
 ```
 
-Cross-user reports should avoid file contents and should not inspect data payloads. They should use metadata such as path, size, owner, mtime, atime where reliable, and rule evidence.
+跨用户报告不读取文件内容，也不检查数据 payload。它只使用路径、大小、owner、mtime、atime（如果可靠）和规则依据这类元信息。
 
-## Output Formats
+## 输出格式
 
-Terminal output is for human SSH usage.
+终端输出面向 SSH 下的人工使用。
 
-JSON output is for scripts, TUI, and Web:
+JSON 输出面向脚本、TUI 和 Web：
 
 ```json
 {
@@ -417,51 +417,51 @@ JSON output is for scripts, TUI, and Web:
 }
 ```
 
-Markdown output is for admin reports, tickets, email, and chat systems.
+Markdown 输出面向管理员报告、工单、邮件和聊天系统。
 
-## Testing Strategy
+## 测试策略
 
-Tests focus on preventing destructive mistakes.
+测试重点是防误删，而不是只验证功能能跑。
 
-Unit tests:
+单元测试：
 
-- Path validation.
-- Glob matching.
-- Rule precedence.
-- Risk classification.
-- Config merge.
-- Plan generation.
-- History serialization.
+- path validator。
+- glob matcher。
+- 规则优先级。
+- 风险分级。
+- 配置合并。
+- plan 生成。
+- history 序列化。
 
-Property and fuzz tests:
+属性测试和 fuzz 测试：
 
-- Dangerous paths never pass validation.
-- Accepted paths are absolute and do not contain control characters or `..` components.
-- Symlink fixtures cannot bypass blocked/protected rules.
+- 危险路径永远不能通过 validator。
+- 被接受的路径必须是绝对路径，不能有控制字符或 `..` 组件。
+- 符号链接 fixture 不能绕过 blocked/protected 规则。
 
-Integration tests:
+集成测试：
 
-- Fake home directories for users such as alice and bob.
-- Fake pip, conda, HuggingFace, wandb, project, and Docker-like fixtures.
-- Dry-run never modifies files.
-- Clean with `--apply` removes only eligible `safe-auto` candidates.
-- Protected and blocked fixtures are never deleted.
-- Admin `--all-users` does not delete other-user paths unless explicitly authorized.
+- 构造 alice、bob 这样的 fake home。
+- 构造 pip、conda、HuggingFace、wandb、项目目录和 Docker-like fixture。
+- dry-run 不修改任何文件。
+- `clean --apply` 只删除符合条件的 `safe-auto`。
+- protected 和 blocked fixture 永远不删除。
+- admin `--all-users` 默认不删除 other-user 路径，除非显式授权。
 
-Command tests:
+命令测试：
 
-- Stable JSON schema.
-- Markdown report generation.
-- Exit code behavior.
-- History entries for successful and failed actions.
+- JSON schema 稳定。
+- Markdown report 可以生成。
+- exit code 语义稳定。
+- 成功和失败动作都会写 history。
 
-Static checks:
+静态检查：
 
-- Scanner and rules packages must not call `os.Remove` or `os.RemoveAll`.
-- Only safety and executor packages may use destructive APIs.
-- Any direct removal helper must have tests covering blocked and protected paths.
+- `scanner` 和 `rules` 包不能调用 `os.Remove` 或 `os.RemoveAll`。
+- 只有 `safety` 和 `executor` 包可以使用破坏性 API。
+- 任何直接删除 helper 都必须有 blocked/protected 路径测试。
 
-Regression corpus:
+回归语料：
 
 ```text
 testdata/lab-home/
@@ -475,12 +475,12 @@ testdata/lab-home/
   bob/scratch/tmp-run/
 ```
 
-Expected classifications:
+预期分级：
 
 ```text
 .cache/pip            safe-auto
-project/.pytest_cache review or safe-auto depending on policy
-project/build         review unless .sieverc allows it
+project/.pytest_cache review 或 safe-auto，取决于策略
+project/build         review，除非 .sieverc 允许
 project/data          protected
 project/checkpoints   protected
 miniconda3/envs       protected
@@ -488,32 +488,32 @@ miniconda3/envs       protected
 .ssh                  blocked
 ```
 
-## Phased Delivery
+## 交付阶段
 
-Phase 1: CLI core
+Phase 1：CLI core
 
-- Scan, plan, clean, report, history, protect, allow, rules, doctor.
-- Current-user mode.
-- Explicit admin scan mode.
-- Ubuntu/Debian system support.
-- Optional Docker module.
-- JSON and Markdown reports.
+- scan、plan、clean、report、history、protect、allow、rules、doctor。
+- 当前用户模式。
+- 显式 admin scan 模式。
+- Ubuntu/Debian 系统支持。
+- 可选 Docker 模块。
+- JSON 和 Markdown 报告。
 
-Phase 2: TUI
+Phase 2：TUI
 
-- Browse candidates by risk, user, module, and size.
-- Protect or allow paths from the candidate list.
-- Preview plans and apply safe actions.
+- 按风险、用户、模块、大小浏览候选项。
+- 在候选列表里保护或允许路径。
+- 预览 plan 并执行安全动作。
 
-Phase 3: Web
+Phase 3：Web
 
-- Admin dashboard for disk usage and reclaimable space.
-- User self-service view for personal cleanup candidates.
-- Rule management UI.
-- Report export and optional approval workflow.
+- 管理员磁盘用量和可回收空间面板。
+- 用户自助查看个人清理候选项。
+- 规则管理 UI。
+- 报告导出和可选审批流程。
 
-## Explicit First-Version Decisions
+## 第一版明确决策
 
-- Podman is not part of the first implementation. Docker support comes first because it is the most common container runtime on research servers; Podman can be added after the container interfaces stabilize.
-- Conda cache cleanup starts as `review`. The first implementation may allow an admin config to mark selected conda cache subtypes as `safe-auto`, but the built-in default remains conservative.
-- Root reports default to `owner-summary`. Full paths are still available with `--privacy path` or an admin config, but cross-user scans should avoid exposing detailed user paths by default.
+- 第一版不做 Podman。先做 Docker，因为科研服务器上 Docker 更常见；等 container 接口稳定后再加 Podman。
+- Conda cache 默认是 `review`。第一版可以允许管理员配置把部分 conda cache subtype 调整为 `safe-auto`，但内置默认保持保守。
+- root 报告默认使用 `owner-summary`。需要完整路径时，可以通过 `--privacy path` 或管理员配置开启。跨用户扫描默认不暴露详细用户路径。
