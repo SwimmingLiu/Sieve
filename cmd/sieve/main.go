@@ -243,13 +243,14 @@ func appendCleanHistory(opts cleanOptions, plan model.Plan, result executor.Resu
 		}
 		wrote = true
 	}
-	if !wrote {
-		resultName := "skipped"
-		path := opts.PlanPath
-		if len(result.Skipped) > 0 {
-			path = result.Skipped[0]
+	for _, path := range result.Skipped {
+		if err := appendEntry("skipped", path); err != nil {
+			return err
 		}
-		if err := appendEntry(resultName, path); err != nil {
+		wrote = true
+	}
+	if !wrote {
+		if err := appendEntry("skipped", opts.PlanPath); err != nil {
 			return err
 		}
 	}

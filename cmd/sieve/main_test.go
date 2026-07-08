@@ -172,7 +172,7 @@ func TestCleanWritesHistoryForPreviewAndApply(t *testing.T) {
 	if err := runWithIO([]string{"clean", "--plan", planPath, "--preview", "--history", historyPath}, &out, &errOut); err != nil {
 		t.Fatalf("clean preview failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
 	}
-	assertHistoryEntry(t, historyPath, "clean --preview", "preview", target)
+	assertHistoryContains(t, historyPath, "clean --preview", "preview", target)
 	assertFileExists(t, target)
 
 	out.Reset()
@@ -180,8 +180,35 @@ func TestCleanWritesHistoryForPreviewAndApply(t *testing.T) {
 	if err := runWithIO([]string{"clean", "--plan", planPath, "--apply", "--history", historyPath}, &out, &errOut); err != nil {
 		t.Fatalf("clean apply failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
 	}
-	assertHistoryEntry(t, historyPath, "clean --apply", "deleted", target)
+	assertHistoryContains(t, historyPath, "clean --apply", "deleted", target)
 	assertFileMissing(t, target)
+}
+
+func TestCleanWritesHistoryForMixedPreviewAndSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("history append is unsupported on windows")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "cache")
+	systemPath := filepath.Join(dir, "system-cache")
+	writeFile(t, target, "cache")
+	writeFile(t, systemPath, "system")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	historyPath := filepath.Join(t.TempDir(), "history", "history.jsonl")
+	savePlan(t, planPath, []model.Candidate{
+		candidateForPath(t, target, model.ScopeCurrentUser),
+		candidateForPath(t, systemPath, model.ScopeSystem),
+	})
+
+	var out, errOut bytes.Buffer
+	if err := runWithIO([]string{"clean", "--plan", planPath, "--preview", "--history", historyPath}, &out, &errOut); err != nil {
+		t.Fatalf("clean preview failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+	}
+
+	assertHistoryContains(t, historyPath, "clean --preview", "preview", target)
+	assertHistoryContains(t, historyPath, "clean --preview", "skipped", systemPath)
+	assertFileExists(t, target)
+	assertFileExists(t, systemPath)
 }
 
 func TestCleanWritesHistoryForApplyError(t *testing.T) {
@@ -203,7 +230,7 @@ func TestCleanWritesHistoryForApplyError(t *testing.T) {
 	if err := runWithIO([]string{"clean", "--plan", planPath, "--apply", "--history", historyPath}, &out, &errOut); err == nil {
 		t.Fatalf("clean apply should return deletion error")
 	}
-	assertHistoryEntry(t, historyPath, "clean --apply", "error", target)
+	assertHistoryContains(t, historyPath, "clean --apply", "error", target)
 }
 
 func TestCleanReturnsHistoryAppendError(t *testing.T) {
@@ -439,7 +466,23 @@ func assertFileMissing(t *testing.T, path string) {
 	}
 }
 
-func assertHistoryEntry(t *testing.T, path, command, result, entryPath string) {
+func assertHistoryContains(t *testing.T, path, command, result, entryPath string) {
+	t.Helper()
+	for _, entry := range readHistoryEntries(t, path) {
+		if entry.Actor != "" && entry.PlanHash != "" && entry.Command == command && entry.Result == result && entry.Path == entryPath {
+			return
+		}
+	}
+	t.Fatalf("history missing command=%q result=%q path=%q", command, result, entryPath)
+}
+
+func readHistoryEntries(t *testing.T, path string) []struct {
+	Actor    string `json:"actor"`
+	Command  string `json:"command"`
+	PlanHash string `json:"plan_hash"`
+	Result   string `json:"result"`
+	Path     string `json:"path"`
+} {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -449,19 +492,27 @@ func assertHistoryEntry(t *testing.T, path, command, result, entryPath string) {
 	if len(lines) == 0 {
 		t.Fatalf("history must contain entries")
 	}
-	var entry struct {
+	var entries []struct {
 		Actor    string `json:"actor"`
 		Command  string `json:"command"`
 		PlanHash string `json:"plan_hash"`
 		Result   string `json:"result"`
 		Path     string `json:"path"`
 	}
-	if err := json.Unmarshal(lines[len(lines)-1], &entry); err != nil {
-		t.Fatalf("history line must be JSON: %v\n%s", err, lines[len(lines)-1])
+	for _, line := range lines {
+		var entry struct {
+			Actor    string `json:"actor"`
+			Command  string `json:"command"`
+			PlanHash string `json:"plan_hash"`
+			Result   string `json:"result"`
+			Path     string `json:"path"`
+		}
+		if err := json.Unmarshal(line, &entry); err != nil {
+			t.Fatalf("history line must be JSON: %v\n%s", err, line)
+		}
+		entries = append(entries, entry)
 	}
-	if entry.Actor == "" || entry.PlanHash == "" || entry.Command != command || entry.Result != result || entry.Path != entryPath {
-		t.Fatalf("unexpected history entry: %#v", entry)
-	}
+	return entries
 }
 
 func withHome(t *testing.T, home string, fn func()) {
