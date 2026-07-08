@@ -163,7 +163,7 @@ system-scanner
 
 ```text
 safe-auto
-  低风险、可再生、不是用户成果的数据。只有显式 --apply 后才会清理。
+  低风险、可再生、不是用户成果的数据。只有交互确认或显式 --apply 后才会清理。
 
 review
   可能能清理，但需要用户确认或配置授权。
@@ -340,6 +340,33 @@ sieve rules test ~/project/build
 
 后续 TUI 和 Web 也暴露同样的动作：保护路径、保护匹配符、允许路径、允许匹配符。这样不会出现 Web 添加的规则 CLI 不认识，或者 TUI 生成的规则无法被报告系统解释的问题。
 
+## 安全威胁模型与硬性约束
+
+Sieve 的高风险点不只是“删错文件”。它经常会在 root 模式下读取用户目录、执行系统命令、加载配置、写日志。如果这些输入来自用户可写位置，就可能变成越权删除、命令劫持、隐私泄漏或 TOCTOU 漏洞。因此，下面这些约束属于实现硬要求，不是优化项。
+
+威胁模型：
+
+- 普通用户可能误写配置，也可能在自己的 HOME 下放置恶意 `.sieverc`、伪造 plan 或假命令。
+- root/admin 可能扫描 `/home/*`，但不能因此信任用户可写文件。
+- 文件路径可能在扫描和删除之间被替换。
+- Shell、PATH、环境变量和符号链接都可能改变实际执行对象。
+- 审计日志和报告本身也可能泄漏用户隐私。
+
+硬性约束：
+
+- root 模式不信任用户可写的 plan、配置或脚本。root 执行 `--plan` 时，plan 文件必须由 root 拥有，所在目录不可被普通用户写入，且 schema、hash、创建 UID、扫描范围和配置快照都要匹配。
+- CommandAction 不通过 shell 执行。必须使用 argv exec，命令路径必须解析为可信绝对路径。
+- root 模式执行命令前要清理环境变量，只保留最小必要集合。默认清除 `PATH` 中不可信目录、`HOME`、`XDG_*`、`PYTHONPATH`、`LD_*`、`DYLD_*` 等会影响命令行为的变量。
+- 用户级命令必须在目标用户上下文中运行，不能用 root 的 HOME 代替用户 HOME。
+- PathAction 不能只依赖 “stat 后 os.RemoveAll”。目录删除要防 TOCTOU：优先使用 fd-anchored/openat/unlinkat 方案，或先把目标原子 rename 到 Sieve 私有隔离目录，再删除隔离目录。
+- 项目配置只能使用项目根内的相对路径。拒绝绝对路径、`..`、跨挂载点、符号链接逃逸和指向项目外的 allow 规则。
+- 配置文件必须校验 owner、mode、symlink 和所在目录权限。root 模式下，用户 HOME 内的 `.sieverc` 只能增加保护，不能降低风险等级。
+- history 和 report 要安全创建。禁止跟随符号链接写日志；root 日志目录必须由 root 拥有且不可被普通用户写入；跨用户记录默认脱敏。
+- system/journal 清理需要管理员 retention policy 授权。没有 `journal_keep_days`、`journal_max_size` 或同等策略时，只报告不执行 vacuum。
+- Docker 清理按 system/container 高影响范围处理。docker group 用户可以影响系统级资源，因此 Docker 模块始终需要显式启用和确认。
+
+这些限制会让实现更麻烦，但它们挡的是清理工具最容易出问题的地方：root 信任了用户文件、命令被 PATH 劫持、扫描后路径被替换、日志泄漏了用户目录结构。
+
 ## 执行安全
 
 Sieve 执行的是计划，不是扫描器刚吐出来的原始结果。
@@ -353,6 +380,7 @@ sieve clean --plan plan.json --apply
 
 - plan hash 和 schema version。
 - Sieve 版本兼容性。
+- plan 文件 owner、mode、所在目录权限，以及创建者 UID。
 - 候选路径是否仍然存在。
 - 候选路径的身份是否匹配 plan 中记录的 dev、inode、owner、mode 和 mtime。
 - 当前风险分级是否仍允许执行。
@@ -375,6 +403,7 @@ PathAction
 - 每个命令要声明作用范围、执行用户、环境变量、preview 或估算方式。
 - root 处理用户缓存时，不能默认以 root 的 HOME 执行用户级命令；需要切换到目标用户上下文，或降级为 PathAction。
 - Docker、apt、journalctl 这类系统命令只能在对应模块显式启用且策略允许时执行。
+- 执行命令时不得经过 shell 拼接；必须使用 argv exec 和可信绝对路径。
 - 命令探测失败、版本不支持、输出不可解析时，不执行清理，候选项降级为 review。
 
 所有删除都必须经过 `internal/safety` 和 `internal/executor`。`scanner` 和 `rules` 包不能调用删除 API。
@@ -390,6 +419,7 @@ PathAction
 - 符号链接目标解析到 blocked 或 protected 时拒绝。
 - 删除前检查活跃进程使用。
 - 删除前重新 stat 路径，确认 dev、inode、owner、mode、mtime 与 plan 记录一致；不一致时拒绝执行并要求重新 plan。
+- 目录删除必须防 TOCTOU，不能只在复验后直接对原路径递归删除。
 - 优先使用官方清理命令，直接删除只作为后备。
 
 审计日志必须写入：
