@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/swimmingliu/sieve/internal/planner"
 )
 
 func TestParseCleanFlags(t *testing.T) {
@@ -66,6 +69,81 @@ func TestCleanRejectsConflictingFlagsAndMissingPlan(t *testing.T) {
 	if err := runWithIO([]string{"clean", "--preview"}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "requires --plan") {
 		t.Fatalf("clean without --plan should fail closed, got err=%v stdout=%q stderr=%q", err, out.String(), errOut.String())
 	}
+}
+
+func TestCleanAndReportUseRootModePlanTrustChecks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("root-mode planner trust checks are platform-specific")
+	}
+
+	planPath := writableDirPlan(t)
+	restore := setPlanLoadRootModeForTest(true)
+	defer restore()
+
+	var out, errOut bytes.Buffer
+	if err := runWithIO([]string{"clean", "--plan", planPath, "--preview"}, &out, &errOut); err == nil {
+		t.Fatalf("clean must use root-mode plan trust checks")
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if err := runWithIO([]string{"report", "--plan", planPath}, &out, &errOut); err == nil {
+		t.Fatalf("report must use root-mode plan trust checks")
+	}
+}
+
+func TestCleanPreviewReadsPlanAndDoesNotDelete(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executor is unsupported on windows")
+	}
+	home := tempHome(t)
+	target := filepath.Join(home, ".cache", "pip", "http", "pkg.whl")
+	writeFile(t, target, "wheel")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+
+	var out, errOut bytes.Buffer
+	withHome(t, home, func() {
+		if err := runWithIO([]string{"plan", "--out", planPath}, &out, &errOut); err != nil {
+			t.Fatalf("plan --out failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+		}
+	})
+
+	out.Reset()
+	errOut.Reset()
+	if err := runWithIO([]string{"clean", "--plan", planPath, "--preview"}, &out, &errOut); err != nil {
+		t.Fatalf("clean preview failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "would_delete=") || !strings.Contains(out.String(), "deleted=0") || !strings.Contains(out.String(), "skipped=") {
+		t.Fatalf("clean preview should print stable counts, got %q", out.String())
+	}
+	assertFileExists(t, target)
+}
+
+func TestCleanWithoutApplyDefaultsToPreviewAndDoesNotDelete(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executor is unsupported on windows")
+	}
+	home := tempHome(t)
+	target := filepath.Join(home, ".cache", "pip", "http", "pkg.whl")
+	writeFile(t, target, "wheel")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+
+	var out, errOut bytes.Buffer
+	withHome(t, home, func() {
+		if err := runWithIO([]string{"plan", "--out", planPath}, &out, &errOut); err != nil {
+			t.Fatalf("plan --out failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+		}
+	})
+
+	out.Reset()
+	errOut.Reset()
+	if err := runWithIO([]string{"clean", "--plan", planPath}, &out, &errOut); err != nil {
+		t.Fatalf("clean default preview failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "would_delete=") || !strings.Contains(out.String(), "deleted=0") || !strings.Contains(out.String(), "skipped=") {
+		t.Fatalf("clean default preview should print stable counts, got %q", out.String())
+	}
+	assertFileExists(t, target)
 }
 
 func TestPlanWritesFileFromTempHome(t *testing.T) {
@@ -163,6 +241,36 @@ func tempHome(t *testing.T) string {
 	return home
 }
 
+func writableDirPlan(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "writable")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "plan.json")
+	p, err := planner.Build("current-user", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := planner.Save(path, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0770); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func setPlanLoadRootModeForTest(root bool) func() {
+	previous := planLoadRootMode
+	planLoadRootMode = func() bool {
+		return root
+	}
+	return func() {
+		planLoadRootMode = previous
+	}
+}
+
 func writeFile(t *testing.T, path, contents string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -170,6 +278,13 @@ func writeFile(t *testing.T, path, contents string) {
 	}
 	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func assertFileExists(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("expected %s to exist: %v", path, err)
 	}
 }
 

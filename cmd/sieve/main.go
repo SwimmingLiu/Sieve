@@ -15,6 +15,10 @@ import (
 
 const usage = "usage: sieve <scan|plan|clean|report|history|protect|allow|rules|doctor>"
 
+var planLoadRootMode = func() bool {
+	return os.Geteuid() == 0
+}
+
 type cleanOptions struct {
 	Preview  bool
 	Apply    bool
@@ -106,7 +110,7 @@ func runClean(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("clean requires --plan")
 	}
 
-	p, err := planner.Load(opts.PlanPath, false)
+	p, err := planner.Load(opts.PlanPath, planLoadRootMode())
 	if err != nil {
 		return err
 	}
@@ -134,7 +138,7 @@ func runReport(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("report requires --plan")
 	}
 
-	p, err := planner.Load(*planPath, false)
+	p, err := planner.Load(*planPath, planLoadRootMode())
 	if err != nil {
 		return err
 	}
