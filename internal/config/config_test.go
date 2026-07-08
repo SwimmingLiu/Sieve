@@ -1,3 +1,5 @@
+//go:build !windows
+
 package config
 
 import (
@@ -97,6 +99,15 @@ func TestValidateConfigFileRejectsOwnerMismatch(t *testing.T) {
 
 	if err := validateConfigFile(path, expectedUID); err == nil {
 		t.Fatalf("root mode must reject config owner mismatch")
+	}
+}
+
+func TestValidateConfigDirRejectsOwnerMismatch(t *testing.T) {
+	dir := t.TempDir()
+	expectedUID := os.Geteuid() + 1
+
+	if err := validateConfigDir(dir, expectedUID); err == nil {
+		t.Fatalf("root mode must reject config directory owner mismatch")
 	}
 }
 

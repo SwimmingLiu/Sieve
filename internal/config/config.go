@@ -1,3 +1,6 @@
+//go:build !windows
+
+// Package config loads Sieve configuration on Unix-like systems.
 package config
 
 import (
@@ -103,16 +106,23 @@ func validateConfigFile(path string, expectedUID int) error {
 	if info.Mode().Perm()&0022 != 0 {
 		return fmt.Errorf("config is group/world writable: %s", path)
 	}
-	if err := validateConfigDir(filepath.Dir(path)); err != nil {
+	if err := validateConfigDir(filepath.Dir(path), expectedUID); err != nil {
 		return err
 	}
 	return nil
 }
 
-func validateConfigDir(path string) error {
+func validateConfigDir(path string, expectedUID int) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
+	}
+	uid, err := fileOwnerUID(info)
+	if err != nil {
+		return err
+	}
+	if uid != expectedUID {
+		return fmt.Errorf("config directory owner UID %d does not match expected UID %d: %s", uid, expectedUID, path)
 	}
 	if unsafeWritableDir(info.Mode()) {
 		return fmt.Errorf("config directory is group/world writable without sticky bit: %s", path)
