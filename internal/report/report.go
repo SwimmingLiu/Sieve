@@ -10,9 +10,10 @@ import (
 )
 
 type Summary struct {
-	TotalBytes int64            `json:"total_bytes"`
-	Count      int              `json:"count"`
-	ByRisk     map[string]int64 `json:"by_risk"`
+	TotalBytes  int64            `json:"total_bytes"`
+	Count       int              `json:"count"`
+	BytesByRisk map[string]int64 `json:"bytes_by_risk"`
+	CountByRisk map[string]int   `json:"count_by_risk"`
 }
 
 type Document struct {
@@ -31,8 +32,8 @@ func Markdown(candidates []model.Candidate) string {
 	b.WriteString("# Sieve Report\n\n")
 	b.WriteString("## Risk Summary\n\n")
 	b.WriteString("| Risk | Bytes |\n|---|---:|\n")
-	for _, risk := range sortedRisks(doc.Summary.ByRisk) {
-		fmt.Fprintf(&b, "| %s | %d |\n", escapeCell(risk), doc.Summary.ByRisk[risk])
+	for _, risk := range sortedRisks(doc.Summary.BytesByRisk) {
+		fmt.Fprintf(&b, "| %s | %d |\n", escapeCell(risk), doc.Summary.BytesByRisk[risk])
 	}
 	fmt.Fprintf(&b, "| Total bytes | %d |\n\n", doc.Summary.TotalBytes)
 
@@ -53,17 +54,20 @@ func Markdown(candidates []model.Candidate) string {
 }
 
 func New(candidates []model.Candidate) Document {
-	byRisk := make(map[string]int64)
+	bytesByRisk := make(map[string]int64)
+	countByRisk := make(map[string]int)
 	var total int64
 	for _, candidate := range candidates {
 		total += candidate.SizeBytes
-		byRisk[string(candidate.Risk)] += candidate.SizeBytes
+		bytesByRisk[string(candidate.Risk)] += candidate.SizeBytes
+		countByRisk[string(candidate.Risk)]++
 	}
 	return Document{
 		Summary: Summary{
-			TotalBytes: total,
-			Count:      len(candidates),
-			ByRisk:     byRisk,
+			TotalBytes:  total,
+			Count:       len(candidates),
+			BytesByRisk: bytesByRisk,
+			CountByRisk: countByRisk,
 		},
 		Candidates: candidates,
 	}

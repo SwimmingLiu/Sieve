@@ -1,3 +1,5 @@
+//go:build !windows
+
 package history
 
 import (
@@ -66,6 +68,31 @@ func TestAppendRejectsSymlink(t *testing.T) {
 	}
 	if err := Append(link, Entry{Actor: "alice"}); err == nil {
 		t.Fatalf("history append must reject symlink")
+	}
+}
+
+func TestOpenHistoryFileUsesNoFollow(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	link := filepath.Join(dir, "history.jsonl")
+	if err := os.WriteFile(target, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+
+	file, err := openHistoryFile(link)
+	if err == nil {
+		file.Close()
+		t.Fatalf("openHistoryFile must reject symlink targets")
+	}
+	data, readErr := os.ReadFile(target)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if string(data) != "original" {
+		t.Fatalf("nofollow open changed symlink target: %q", data)
 	}
 }
 

@@ -46,20 +46,33 @@ func TestJSONIsParseableAndIncludesSummary(t *testing.T) {
 
 	var doc struct {
 		Summary struct {
-			TotalBytes int64            `json:"total_bytes"`
-			ByRisk     map[string]int64 `json:"by_risk"`
-			Count      int              `json:"count"`
+			TotalBytes  int64            `json:"total_bytes"`
+			BytesByRisk map[string]int64 `json:"bytes_by_risk"`
+			CountByRisk map[string]int   `json:"count_by_risk"`
+			Count       int              `json:"count"`
 		} `json:"summary"`
 		Candidates []model.Candidate `json:"candidates"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("JSON output must be parseable: %v\n%s", err, data)
 	}
-	if doc.Summary.TotalBytes != 3072 || doc.Summary.ByRisk[string(model.RiskSafeAuto)] != 1024 || doc.Summary.Count != 2 {
+	if doc.Summary.TotalBytes != 3072 || doc.Summary.BytesByRisk[string(model.RiskSafeAuto)] != 1024 || doc.Summary.Count != 2 {
+		t.Fatalf("unexpected summary: %#v", doc.Summary)
+	}
+	if doc.Summary.CountByRisk[string(model.RiskSafeAuto)] != 1 || doc.Summary.CountByRisk[string(model.RiskReview)] != 1 {
 		t.Fatalf("unexpected summary: %#v", doc.Summary)
 	}
 	if len(doc.Candidates) != 2 || doc.Candidates[0].Path == "" || doc.Candidates[0].Risk == "" {
 		t.Fatalf("missing candidate fields: %#v", doc.Candidates)
+	}
+
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	summary := raw["summary"].(map[string]any)
+	if _, ok := summary["by_risk"]; ok {
+		t.Fatalf("summary must not include ambiguous by_risk key: %s", data)
 	}
 }
 
