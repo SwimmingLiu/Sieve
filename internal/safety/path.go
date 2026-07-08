@@ -1,3 +1,6 @@
+//go:build linux
+
+// Package safety validates Linux server paths for Sieve's first CLI core.
 package safety
 
 import (

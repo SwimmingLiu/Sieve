@@ -1,3 +1,6 @@
+//go:build linux
+
+// Sieve's first CLI core targets Linux research and ops server paths.
 package safety
 
 import (
@@ -32,7 +35,7 @@ func TestValidateDeletionPathAllowsHomeChildren(t *testing.T) {
 }
 
 func TestValidateProjectPatternRejectsEscapes(t *testing.T) {
-	for _, pattern := range []string{"/abs/path", "../outside", "data/../../outside", "safe/\nname"} {
+	for _, pattern := range []string{"/abs/path", "../outside", "safe/../outside", "data/../../outside", "safe/\nname"} {
 		if err := ValidateProjectPattern(pattern); err == nil {
 			t.Fatalf("expected project pattern %q to be rejected", pattern)
 		}
