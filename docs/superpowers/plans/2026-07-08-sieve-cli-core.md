@@ -12,7 +12,7 @@
 
 ## File Structure
 
-- Create `go.mod`: Go module definition and TOML dependency.
+- Create `go.mod`: Go module definition. The TOML dependency is introduced in Task 4 when config parsing code first imports it.
 - Create `cmd/sieve/main.go`: CLI entrypoint and subcommand dispatch.
 - Create `internal/model/model.go`: shared `Candidate`, `Plan`, `Rule`, risk, action, and report types.
 - Create `internal/units/bytes.go`: byte formatting helpers.
@@ -86,8 +86,6 @@ Create `go.mod`:
 module github.com/swimmingliu/sieve
 
 go 1.22
-
-require github.com/pelletier/go-toml/v2 v2.2.4
 ```
 
 Create `internal/model/model.go`:
@@ -588,6 +586,12 @@ Run: `rtk go test ./internal/config`
 Expected: FAIL because package does not exist.
 
 - [ ] **Step 3: Implement config loader**
+
+Run this once before creating the config package:
+
+```bash
+go get github.com/pelletier/go-toml/v2@v2.2.4
+```
 
 Create `internal/config/config.go`:
 
