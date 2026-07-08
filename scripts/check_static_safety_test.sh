@@ -73,6 +73,18 @@ func scan(path string) error {
 GO
 expect_fail "$bad_remove_case" "destructive file APIs are only allowed"
 
+bad_spaced_remove_case="$(new_case rejects_spaced_destructive_api_outside_executor)"
+cat >"$bad_spaced_remove_case/internal/scanner/home.go" <<'GO'
+package scanner
+
+import "os"
+
+func scan(path string) error {
+	return os.RemoveAll (path)
+}
+GO
+expect_fail "$bad_spaced_remove_case" "destructive file APIs are only allowed"
+
 bad_shell_case="$(new_case rejects_shell_command_execution)"
 cat >"$bad_shell_case/internal/executor/shell.go" <<'GO'
 package executor
@@ -84,6 +96,21 @@ func run(script string) error {
 }
 GO
 expect_fail "$bad_shell_case" "shell-based command execution is forbidden"
+
+bad_shell_context_case="$(new_case rejects_shell_command_context_execution)"
+cat >"$bad_shell_context_case/internal/executor/shell_context.go" <<'GO'
+package executor
+
+import (
+	"context"
+	"os/exec"
+)
+
+func run(ctx context.Context, script string) error {
+	return exec.CommandContext(ctx, "sh", "-c", script).Run()
+}
+GO
+expect_fail "$bad_shell_context_case" "shell-based command execution is forbidden"
 
 bad_cmd_exec_case="$(new_case rejects_cmd_exec_import)"
 cat >"$bad_cmd_exec_case/internal/cmd/run.go" <<'GO'
@@ -97,6 +124,21 @@ func run(name string) error {
 GO
 expect_fail "$bad_cmd_exec_case" "command execution is not allowed in CLI packages"
 
+bad_cmd_context_exec_case="$(new_case rejects_cmd_command_context_execution)"
+cat >"$bad_cmd_context_exec_case/internal/cmd/run.go" <<'GO'
+package cmd
+
+import (
+	"context"
+	"os/exec"
+)
+
+func run(ctx context.Context, name string) error {
+	return exec.CommandContext(ctx, name).Run()
+}
+GO
+expect_fail "$bad_cmd_context_exec_case" "command execution is not allowed in CLI packages"
+
 bad_syscall_case="$(new_case rejects_syscall_exec)"
 cat >"$bad_syscall_case/internal/executor/syscall.go" <<'GO'
 package executor
@@ -107,6 +149,30 @@ func replaceProcess(path string, argv []string, env []string) error {
 	return syscall.Exec(path, argv, env)
 }
 GO
-expect_fail "$bad_syscall_case" "syscall.Exec is forbidden"
+expect_fail "$bad_syscall_case" "process spawn/replace APIs are forbidden"
+
+bad_start_process_case="$(new_case rejects_os_start_process)"
+cat >"$bad_start_process_case/internal/executor/start_process.go" <<'GO'
+package executor
+
+import "os"
+
+func start(path string, argv []string, attr *os.ProcAttr) (*os.Process, error) {
+	return os.StartProcess(path, argv, attr)
+}
+GO
+expect_fail "$bad_start_process_case" "process spawn/replace APIs are forbidden"
+
+bad_fork_exec_case="$(new_case rejects_syscall_fork_exec)"
+cat >"$bad_fork_exec_case/internal/executor/fork_exec.go" <<'GO'
+package executor
+
+import "syscall"
+
+func start(path string, argv []string, attr *syscall.ProcAttr) (int, error) {
+	return syscall.ForkExec(path, argv, attr)
+}
+GO
+expect_fail "$bad_fork_exec_case" "process spawn/replace APIs are forbidden"
 
 echo "static safety script tests passed"
