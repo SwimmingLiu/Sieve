@@ -124,17 +124,10 @@ func validateConfigDir(path string, expectedUID int) error {
 	if uid != expectedUID {
 		return fmt.Errorf("config directory owner UID %d does not match expected UID %d: %s", uid, expectedUID, path)
 	}
-	if unsafeWritableDir(info.Mode()) {
-		return fmt.Errorf("config directory is group/world writable without sticky bit: %s", path)
+	if info.Mode().Perm()&0022 != 0 {
+		return fmt.Errorf("config directory is group/world writable: %s", path)
 	}
 	return nil
-}
-
-func unsafeWritableDir(mode os.FileMode) bool {
-	if mode.Perm()&0022 == 0 {
-		return false
-	}
-	return mode.Perm()&0002 == 0 || mode&os.ModeSticky == 0
 }
 
 func fileOwnerUID(info os.FileInfo) (int, error) {

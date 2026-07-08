@@ -93,6 +93,25 @@ func TestRootModeRejectsWritableContainingDirectory(t *testing.T) {
 	}
 }
 
+func TestRootModeRejectsStickyWorldWritableContainingDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sticky")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, os.ModeSticky|0777); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte(""), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := LoadFile(path, true); err == nil {
+		t.Fatalf("root mode must reject config in sticky world-writable directory")
+	}
+}
+
 func TestValidateConfigFileRejectsOwnerMismatch(t *testing.T) {
 	path := writeModeConfig(t, 0600)
 	expectedUID := os.Geteuid() + 1
