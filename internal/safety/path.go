@@ -62,6 +62,16 @@ func ValidateDeletionPath(path string) error {
 		if isUnsafeTarget(resolved) {
 			return fmt.Errorf("symlink target is unsafe: %s -> %s", cleaned, resolved)
 		}
+		return nil
+	}
+
+	resolved, err := filepath.EvalSymlinks(cleaned)
+	if err != nil {
+		return fmt.Errorf("resolve symlinks: %w", err)
+	}
+	resolved = filepath.Clean(resolved)
+	if resolved != cleaned && isUnsafeTarget(resolved) {
+		return fmt.Errorf("resolved path is unsafe: %s -> %s", cleaned, resolved)
 	}
 
 	return nil
@@ -103,7 +113,7 @@ func hasDotDotComponent(path string) bool {
 
 func isBlockedPath(path string) bool {
 	switch path {
-	case "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var/lib":
+	case "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/private/etc", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var/lib":
 		return true
 	}
 
@@ -114,6 +124,7 @@ func isBlockedPath(path string) bool {
 		"/etc/",
 		"/lib/",
 		"/lib64/",
+		"/private/etc/",
 		"/proc/",
 		"/root/",
 		"/run/",
@@ -162,7 +173,8 @@ func isProtectedPath(path string) bool {
 		containsPathTree(slashed, "/conda/envs") ||
 		containsPathTree(slashed, "/miniconda3/envs") ||
 		containsPathTree(slashed, "/anaconda3/envs") ||
-		hasAnyComponent(components, ".venv", "venv", "virtualenv", "env")
+		hasAnyComponent(components, ".venv", "venv", "virtualenv", "env") ||
+		hasModelArtifactExtension(slashed)
 }
 
 func isSensitivePath(path string) bool {
@@ -191,6 +203,16 @@ func containsPathTree(path, tree string) bool {
 	path = strings.TrimRight(path, "/")
 	tree = strings.TrimRight(tree, "/")
 	return strings.Contains(path+"/", tree+"/")
+}
+
+func hasModelArtifactExtension(path string) bool {
+	lower := strings.ToLower(path)
+	for _, ext := range []string{".pt", ".pth", ".ckpt", ".safetensors", ".h5", ".pb", ".onnx"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 func pathComponents(path string) []string {

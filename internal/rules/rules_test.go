@@ -197,6 +197,42 @@ func TestSymlinkFromSafeCacheToProtectedPathIsBlocked(t *testing.T) {
 	}
 }
 
+func TestAncestorSymlinkToProtectedPathIsBlocked(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "project", "checkpoints")
+	if err := os.MkdirAll(filepath.Join(target, ".cache", "pip", "http"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(target, ".cache", "pip", "http", "a.whl")
+	if err := os.WriteFile(file, []byte("wheel"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	candidate := Classify(filepath.Join(link, ".cache", "pip", "http", "a.whl"), nil)
+
+	if candidate.Risk != model.RiskBlocked {
+		t.Fatalf("ancestor symlink to protected path risk = %s, want %s", candidate.Risk, model.RiskBlocked)
+	}
+}
+
+func TestAncestorSymlinkToBlockedPathIsBlocked(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink("/etc", link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	candidate := Classify(filepath.Join(link, "hosts"), nil)
+
+	if candidate.Risk != model.RiskBlocked {
+		t.Fatalf("ancestor symlink to blocked path risk = %s, want %s", candidate.Risk, model.RiskBlocked)
+	}
+}
+
 func TestBrokenSymlinkInSafeCacheIsBlocked(t *testing.T) {
 	cache := filepath.Join(t.TempDir(), ".cache", "pip", "http")
 	if err := os.MkdirAll(cache, 0700); err != nil {

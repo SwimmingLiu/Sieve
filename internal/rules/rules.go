@@ -76,8 +76,16 @@ func isBlockedPathOrSymlink(original, cleaned string) bool {
 	}
 
 	info, err := os.Lstat(original)
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+	if err != nil {
 		return false
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		resolved, err := filepath.EvalSymlinks(original)
+		if err != nil {
+			return true
+		}
+		resolved = path.Clean(toSlash(resolved))
+		return resolved != cleaned && isUnsafeTarget(resolved)
 	}
 
 	target, err := os.Readlink(original)
@@ -105,12 +113,12 @@ func isUnsafeTarget(filePath string) bool {
 
 func isBlocked(filePath string) bool {
 	switch filePath {
-	case "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var/lib":
+	case "/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/private/etc", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var/lib":
 		return true
 	}
 
 	for _, prefix := range []string{
-		"/bin/", "/boot/", "/dev/", "/etc/", "/lib/", "/lib64/", "/proc/", "/root/", "/run/", "/sbin/", "/sys/", "/usr/", "/var/lib/",
+		"/bin/", "/boot/", "/dev/", "/etc/", "/lib/", "/lib64/", "/private/etc/", "/proc/", "/root/", "/run/", "/sbin/", "/sys/", "/usr/", "/var/lib/",
 	} {
 		if strings.HasPrefix(filePath, prefix) {
 			return true

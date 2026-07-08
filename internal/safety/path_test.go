@@ -71,6 +71,38 @@ func TestValidateDeletionPathRejectsSymlinkToProtected(t *testing.T) {
 	}
 }
 
+func TestValidateDeletionPathRejectsAncestorSymlinkToProtected(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "project", "checkpoints")
+	if err := os.MkdirAll(filepath.Join(target, ".cache", "pip", "http"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(target, ".cache", "pip", "http", "a.whl")
+	if err := os.WriteFile(file, []byte("wheel"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	if err := ValidateDeletionPath(filepath.Join(link, ".cache", "pip", "http", "a.whl")); err == nil {
+		t.Fatalf("path through ancestor symlink to protected target must be rejected")
+	}
+}
+
+func TestValidateDeletionPathRejectsAncestorSymlinkToBlocked(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink("/etc", link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	if err := ValidateDeletionPath(filepath.Join(link, "hosts")); err == nil {
+		t.Fatalf("path through ancestor symlink to blocked target must be rejected")
+	}
+}
+
 func TestValidateDeletionPathRejectsBrokenSymlink(t *testing.T) {
 	dir := t.TempDir()
 	link := filepath.Join(dir, "broken-link")
@@ -88,6 +120,8 @@ func TestValidateDeletionPathRejectsProtectedRoots(t *testing.T) {
 		"/home/alice/miniconda3/envs",
 		"/home/alice/anaconda3/envs",
 		"/home/alice/project/checkpoints",
+		"/home/alice/project/model.safetensors",
+		"/home/alice/project/export.onnx",
 	} {
 		if err := ValidateDeletionPath(path); err == nil {
 			t.Fatalf("protected root %q must be rejected", path)
