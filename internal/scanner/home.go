@@ -1,3 +1,6 @@
+//go:build !windows
+
+// Package scanner discovers cleanup candidates on Unix-like systems.
 package scanner
 
 import (
@@ -71,7 +74,7 @@ func fillCandidate(candidate *model.Candidate, info fs.FileInfo) {
 	if candidate.OwnerScope == "" {
 		candidate.OwnerScope = model.ScopeCurrentUser
 	}
-	if candidate.ActionType == "" || (candidate.ActionType == model.ActionNone && candidate.Risk == model.RiskReview) {
+	if candidate.ActionType == "" {
 		candidate.ActionType = model.ActionPath
 		candidate.Action = candidate.Path
 	}

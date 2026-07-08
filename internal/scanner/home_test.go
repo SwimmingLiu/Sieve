@@ -1,3 +1,5 @@
+//go:build !windows
+
 package scanner
 
 import (
@@ -30,6 +32,8 @@ func TestScanHomeClassifiesHomeCandidates(t *testing.T) {
 	assertRisk(t, byPath, build, model.RiskReview)
 	assertRisk(t, byPath, unknown, model.RiskReview)
 	assertRisk(t, byPath, blocked, model.RiskBlocked)
+	assertNoAction(t, byPath, build)
+	assertNoAction(t, byPath, unknown)
 }
 
 func TestScanHomePopulatesCandidateMetadataAndIdentity(t *testing.T) {
@@ -187,5 +191,16 @@ func assertRisk(t *testing.T, byPath map[string]model.Candidate, path string, wa
 	}
 	if candidate.Risk != want {
 		t.Fatalf("%s risk = %s, want %s; candidate: %#v", path, candidate.Risk, want, candidate)
+	}
+}
+
+func assertNoAction(t *testing.T, byPath map[string]model.Candidate, path string) {
+	t.Helper()
+	candidate, ok := byPath[filepath.Clean(path)]
+	if !ok {
+		t.Fatalf("candidate for %s not found", path)
+	}
+	if candidate.ActionType != model.ActionNone || candidate.Action != "" {
+		t.Fatalf("%s action = (%s, %q), want no-op action", path, candidate.ActionType, candidate.Action)
 	}
 }
