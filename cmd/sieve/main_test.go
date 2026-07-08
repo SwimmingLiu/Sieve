@@ -1,0 +1,192 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseCleanFlags(t *testing.T) {
+	opts, err := parseCleanFlags([]string{"--preview"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.Preview || opts.Apply {
+		t.Fatalf("unexpected opts: %#v", opts)
+	}
+
+	opts, err = parseCleanFlags([]string{"--dry-run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.Preview {
+		t.Fatalf("--dry-run should be preview alias")
+	}
+}
+
+func TestUnknownCommandAndPlaceholdersDoNotFallThrough(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if err := runWithIO([]string{"bogus"}, &out, &errOut); err == nil || !strings.Contains(err.Error(), `unknown command "bogus"`) {
+		t.Fatalf("unknown command should fail clearly, got err=%v stdout=%q stderr=%q", err, out.String(), errOut.String())
+	}
+
+	for _, command := range []string{"history", "protect", "allow", "rules"} {
+		t.Run(command, func(t *testing.T) {
+			out.Reset()
+			errOut.Reset()
+			if err := runWithIO([]string{command}, &out, &errOut); err != nil {
+				t.Fatalf("%s placeholder should not be unknown: %v", command, err)
+			}
+			if !strings.Contains(out.String(), "not implemented") && !strings.Contains(out.String(), "disabled") {
+				t.Fatalf("%s placeholder should explain read-only status, got %q", command, out.String())
+			}
+		})
+	}
+}
+
+func TestDoctor(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if err := runWithIO([]string{"doctor"}, &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "sieve doctor: ok" {
+		t.Fatalf("doctor output = %q", got)
+	}
+}
+
+func TestCleanRejectsConflictingFlagsAndMissingPlan(t *testing.T) {
+	if _, err := parseCleanFlags([]string{"--preview", "--apply"}); err == nil {
+		t.Fatalf("--preview and --apply must conflict")
+	}
+
+	var out, errOut bytes.Buffer
+	if err := runWithIO([]string{"clean", "--preview"}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "requires --plan") {
+		t.Fatalf("clean without --plan should fail closed, got err=%v stdout=%q stderr=%q", err, out.String(), errOut.String())
+	}
+}
+
+func TestPlanWritesFileFromTempHome(t *testing.T) {
+	home := tempHome(t)
+	writeFile(t, filepath.Join(home, ".cache", "pip", "http", "pkg.whl"), "wheel")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+
+	var out, errOut bytes.Buffer
+	withHome(t, home, func() {
+		if err := runWithIO([]string{"plan", "--out", planPath}, &out, &errOut); err != nil {
+			t.Fatalf("plan --out failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+		}
+	})
+
+	data, err := os.ReadFile(planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(`"plan_hash"`)) || !bytes.Contains(data, []byte(`pkg.whl`)) {
+		t.Fatalf("plan file missing stable content:\n%s", data)
+	}
+	if strings.TrimSpace(out.String()) != "" {
+		t.Fatalf("plan --out should not print ad hoc output, got %q", out.String())
+	}
+}
+
+func TestReportReadsPlanAndSupportsJSON(t *testing.T) {
+	home := tempHome(t)
+	writeFile(t, filepath.Join(home, ".cache", "pip", "http", "pkg.whl"), "wheel")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+
+	var out, errOut bytes.Buffer
+	withHome(t, home, func() {
+		if err := runWithIO([]string{"plan", "--out", planPath}, &out, &errOut); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	out.Reset()
+	errOut.Reset()
+	if err := runWithIO([]string{"report", "--plan", planPath, "--format", "json"}, &out, &errOut); err != nil {
+		t.Fatalf("report failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+	}
+
+	var doc struct {
+		Summary struct {
+			Count int `json:"count"`
+		} `json:"summary"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("report JSON should parse: %v\n%s", err, out.String())
+	}
+	if doc.Summary.Count == 0 {
+		t.Fatalf("report should include candidates from plan: %s", out.String())
+	}
+}
+
+func TestScanOutputsJSONReportFromTempHome(t *testing.T) {
+	home := tempHome(t)
+	writeFile(t, filepath.Join(home, ".cache", "pip", "http", "pkg.whl"), "wheel")
+
+	var out, errOut bytes.Buffer
+	withHome(t, home, func() {
+		if err := runWithIO([]string{"scan"}, &out, &errOut); err != nil {
+			t.Fatalf("scan failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+		}
+	})
+
+	var doc struct {
+		Candidates []struct {
+			Path string `json:"path"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("scan JSON should parse: %v\n%s", err, out.String())
+	}
+	found := false
+	for _, candidate := range doc.Candidates {
+		if strings.Contains(candidate.Path, "pkg.whl") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("scan should report temp home candidate: %#v", doc.Candidates)
+	}
+}
+
+func tempHome(t *testing.T) string {
+	t.Helper()
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+func writeFile(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func withHome(t *testing.T, home string, fn func()) {
+	t.Helper()
+	oldHome, hadHome := os.LookupEnv("HOME")
+	if err := os.Setenv("HOME", home); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if hadHome {
+			if err := os.Setenv("HOME", oldHome); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.Unsetenv("HOME"); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	fn()
+}
