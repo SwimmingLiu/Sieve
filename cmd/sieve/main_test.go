@@ -67,6 +67,10 @@ func TestCleanRejectsConflictingFlagsAndMissingPlan(t *testing.T) {
 		t.Fatalf("--preview and --apply must conflict")
 	}
 
+	if _, err := parseCleanFlags([]string{"--plan", "plan.json"}); err == nil || !strings.Contains(err.Error(), "requires --preview or --apply") {
+		t.Fatalf("clean without explicit mode must fail, got %v", err)
+	}
+
 	var out, errOut bytes.Buffer
 	if err := runWithIO([]string{"clean", "--preview"}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "requires --plan") {
 		t.Fatalf("clean without --plan should fail closed, got err=%v stdout=%q stderr=%q", err, out.String(), errOut.String())
@@ -102,6 +106,7 @@ func TestCleanPreviewReadsPlanAndDoesNotDelete(t *testing.T) {
 	target := filepath.Join(home, ".cache", "pip", "http", "pkg.whl")
 	writeFile(t, target, "wheel")
 	planPath := filepath.Join(t.TempDir(), "plan.json")
+	historyPath := filepath.Join(t.TempDir(), "history.jsonl")
 
 	var out, errOut bytes.Buffer
 	withHome(t, home, func() {
@@ -112,7 +117,7 @@ func TestCleanPreviewReadsPlanAndDoesNotDelete(t *testing.T) {
 
 	out.Reset()
 	errOut.Reset()
-	if err := runWithIO([]string{"clean", "--plan", planPath, "--preview"}, &out, &errOut); err != nil {
+	if err := runWithIO([]string{"clean", "--plan", planPath, "--preview", "--history", historyPath}, &out, &errOut); err != nil {
 		t.Fatalf("clean preview failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
 	}
 	if !strings.Contains(out.String(), "would_delete=") || !strings.Contains(out.String(), "deleted=0") || !strings.Contains(out.String(), "skipped=") {
@@ -121,7 +126,7 @@ func TestCleanPreviewReadsPlanAndDoesNotDelete(t *testing.T) {
 	assertFileExists(t, target)
 }
 
-func TestCleanWithoutApplyDefaultsToPreviewAndDoesNotDelete(t *testing.T) {
+func TestCleanWithoutExplicitModeFailsAndDoesNotDelete(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("executor is unsupported on windows")
 	}
@@ -139,13 +144,93 @@ func TestCleanWithoutApplyDefaultsToPreviewAndDoesNotDelete(t *testing.T) {
 
 	out.Reset()
 	errOut.Reset()
-	if err := runWithIO([]string{"clean", "--plan", planPath}, &out, &errOut); err != nil {
-		t.Fatalf("clean default preview failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
-	}
-	if !strings.Contains(out.String(), "would_delete=") || !strings.Contains(out.String(), "deleted=0") || !strings.Contains(out.String(), "skipped=") {
-		t.Fatalf("clean default preview should print stable counts, got %q", out.String())
+	if err := runWithIO([]string{"clean", "--plan", planPath}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "requires --preview or --apply") {
+		t.Fatalf("clean without explicit mode should fail closed, got err=%v stdout=%q stderr=%q", err, out.String(), errOut.String())
 	}
 	assertFileExists(t, target)
+}
+
+func TestCleanWritesHistoryForPreviewAndApply(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("history append is unsupported on windows")
+	}
+	home := tempHome(t)
+	target := filepath.Join(home, ".cache", "pip", "http", "pkg.whl")
+	writeFile(t, target, "wheel")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	historyPath := filepath.Join(t.TempDir(), "history", "history.jsonl")
+
+	var out, errOut bytes.Buffer
+	withHome(t, home, func() {
+		if err := runWithIO([]string{"plan", "--out", planPath}, &out, &errOut); err != nil {
+			t.Fatalf("plan --out failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+		}
+	})
+
+	out.Reset()
+	errOut.Reset()
+	if err := runWithIO([]string{"clean", "--plan", planPath, "--preview", "--history", historyPath}, &out, &errOut); err != nil {
+		t.Fatalf("clean preview failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+	}
+	assertHistoryEntry(t, historyPath, "clean --preview", "preview", target)
+	assertFileExists(t, target)
+
+	out.Reset()
+	errOut.Reset()
+	if err := runWithIO([]string{"clean", "--plan", planPath, "--apply", "--history", historyPath}, &out, &errOut); err != nil {
+		t.Fatalf("clean apply failed: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
+	}
+	assertHistoryEntry(t, historyPath, "clean --apply", "deleted", target)
+	assertFileMissing(t, target)
+}
+
+func TestCleanWritesHistoryForApplyError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("history append is unsupported on windows")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "missing-cache")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	historyPath := filepath.Join(t.TempDir(), "history", "history.jsonl")
+	writeFile(t, target, "cache")
+	candidate := candidateForPath(t, target, model.ScopeCurrentUser)
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	savePlan(t, planPath, []model.Candidate{candidate})
+
+	var out, errOut bytes.Buffer
+	if err := runWithIO([]string{"clean", "--plan", planPath, "--apply", "--history", historyPath}, &out, &errOut); err == nil {
+		t.Fatalf("clean apply should return deletion error")
+	}
+	assertHistoryEntry(t, historyPath, "clean --apply", "error", target)
+}
+
+func TestCleanReturnsHistoryAppendError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("history append is unsupported on windows")
+	}
+	home := tempHome(t)
+	target := filepath.Join(home, ".cache", "pip", "http", "pkg.whl")
+	writeFile(t, target, "wheel")
+	planPath := filepath.Join(t.TempDir(), "plan.json")
+	historyPath := filepath.Join(t.TempDir(), "history.jsonl")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "target"), historyPath); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	var out, errOut bytes.Buffer
+	withHome(t, home, func() {
+		if err := runWithIO([]string{"plan", "--out", planPath}, &out, &errOut); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	out.Reset()
+	errOut.Reset()
+	if err := runWithIO([]string{"clean", "--plan", planPath, "--preview", "--history", historyPath}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "history") {
+		t.Fatalf("clean should return history append error, got err=%v stdout=%q stderr=%q", err, out.String(), errOut.String())
+	}
 }
 
 func TestCleanApplySkipsSystemAndContainerCandidates(t *testing.T) {
@@ -158,13 +243,14 @@ func TestCleanApplySkipsSystemAndContainerCandidates(t *testing.T) {
 	writeFile(t, systemPath, "system")
 	writeFile(t, containerPath, "container")
 	planPath := filepath.Join(t.TempDir(), "plan.json")
+	historyPath := filepath.Join(t.TempDir(), "history.jsonl")
 	savePlan(t, planPath, []model.Candidate{
 		candidateForPath(t, systemPath, model.ScopeSystem),
 		candidateForPath(t, containerPath, model.ScopeContainer),
 	})
 
 	var out, errOut bytes.Buffer
-	if err := runWithIO([]string{"clean", "--plan", planPath, "--apply"}, &out, &errOut); err != nil {
+	if err := runWithIO([]string{"clean", "--plan", planPath, "--apply", "--history", historyPath}, &out, &errOut); err != nil {
 		t.Fatalf("clean apply should skip system/container candidates without error: %v stdout=%q stderr=%q", err, out.String(), errOut.String())
 	}
 	if !strings.Contains(out.String(), "would_delete=0") || !strings.Contains(out.String(), "deleted=0") || !strings.Contains(out.String(), "skipped=2") {
@@ -343,6 +429,38 @@ func assertFileExists(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("expected %s to exist: %v", path, err)
+	}
+}
+
+func assertFileMissing(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be missing, stat err=%v", path, err)
+	}
+}
+
+func assertHistoryEntry(t *testing.T, path, command, result, entryPath string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+	if len(lines) == 0 {
+		t.Fatalf("history must contain entries")
+	}
+	var entry struct {
+		Actor    string `json:"actor"`
+		Command  string `json:"command"`
+		PlanHash string `json:"plan_hash"`
+		Result   string `json:"result"`
+		Path     string `json:"path"`
+	}
+	if err := json.Unmarshal(lines[len(lines)-1], &entry); err != nil {
+		t.Fatalf("history line must be JSON: %v\n%s", err, lines[len(lines)-1])
+	}
+	if entry.Actor == "" || entry.PlanHash == "" || entry.Command != command || entry.Result != result || entry.Path != entryPath {
+		t.Fatalf("unexpected history entry: %#v", entry)
 	}
 }
 

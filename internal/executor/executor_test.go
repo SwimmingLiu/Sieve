@@ -3,6 +3,7 @@
 package executor
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -134,11 +135,6 @@ func TestApplySkipsNonExecutableRisksAndActions(t *testing.T) {
 		{name: "system scope", change: func(c model.Candidate) model.Candidate { c.OwnerScope = model.ScopeSystem; return c }},
 		{name: "container scope", change: func(c model.Candidate) model.Candidate { c.OwnerScope = model.ScopeContainer; return c }},
 		{name: "action none", change: func(c model.Candidate) model.Candidate { c.ActionType = model.ActionNone; return c }},
-		{name: "command action", change: func(c model.Candidate) model.Candidate {
-			c.ActionType = model.ActionCommand
-			c.Action = "npm cache clean --force"
-			return c
-		}},
 		{name: "empty action", change: func(c model.Candidate) model.Candidate { c.Action = ""; return c }},
 		{name: "mismatched action", change: func(c model.Candidate) model.Candidate {
 			c.Action = filepath.Join(filepath.Dir(c.Path), "other")
@@ -162,6 +158,66 @@ func TestApplySkipsNonExecutableRisksAndActions(t *testing.T) {
 			assertExists(t, path)
 		})
 	}
+}
+
+func TestCommandActionDeniedByDefault(t *testing.T) {
+	path := writeFile(t, filepath.Join(t.TempDir(), "cache"))
+	candidate := safePathCandidate(t, path)
+	candidate.ActionType = model.ActionCommand
+	candidate.Action = "npm-cache-clean"
+
+	res := Execute(model.Plan{Candidates: []model.Candidate{candidate}}, Options{Preview: true})
+
+	if len(res.Errors) != 1 {
+		t.Fatalf("default command action must produce an error, got errors=%v skipped=%v", res.Errors, res.Skipped)
+	}
+	if len(res.Skipped) != 0 {
+		t.Fatalf("denied command action must not be silently skipped, got %#v", res.Skipped)
+	}
+	if len(res.WouldDelete) != 0 || len(res.Deleted) != 0 {
+		t.Fatalf("denied command action must not be executable, would=%#v deleted=%#v", res.WouldDelete, res.Deleted)
+	}
+	assertExists(t, path)
+}
+
+func TestAllowlistedCommandActionUsesInjectedRunner(t *testing.T) {
+	path := writeFile(t, filepath.Join(t.TempDir(), "cache"))
+	candidate := safePathCandidate(t, path)
+	candidate.ActionType = model.ActionCommand
+	candidate.Action = "cache-clean"
+	runner := &fakeRunner{}
+	plan := model.Plan{Candidates: []model.Candidate{candidate}}
+
+	preview := Execute(plan, Options{
+		Preview:         true,
+		AllowedCommands: map[string]CommandSpec{"cache-clean": {ID: "cache-clean"}},
+		Runner:          runner,
+	})
+	if len(preview.Errors) != 0 {
+		t.Fatalf("allowlisted preview should not error: %v", preview.Errors)
+	}
+	if len(preview.WouldDelete) != 1 || preview.WouldDelete[0] != path {
+		t.Fatalf("allowlisted preview should report candidate path, got %#v", preview.WouldDelete)
+	}
+	if runner.calls != nil {
+		t.Fatalf("preview must not call command runner, got %#v", runner.calls)
+	}
+
+	applied := Execute(plan, Options{
+		Apply:           true,
+		AllowedCommands: map[string]CommandSpec{"cache-clean": {ID: "cache-clean"}},
+		Runner:          runner,
+	})
+	if len(applied.Errors) != 0 {
+		t.Fatalf("allowlisted apply should not error: %v", applied.Errors)
+	}
+	if len(applied.Deleted) != 1 || applied.Deleted[0] != path {
+		t.Fatalf("allowlisted apply should report action path, got %#v", applied.Deleted)
+	}
+	if len(runner.calls) != 1 || runner.calls[0] != "cache-clean" {
+		t.Fatalf("fake runner should be called once with allowlisted command, got %#v", runner.calls)
+	}
+	assertExists(t, path)
 }
 
 func TestPreviewReportsExecutableAndSkippedCandidatesFromAuditablePlan(t *testing.T) {
@@ -283,4 +339,13 @@ func assertMissing(t *testing.T, path string) {
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("expected %s to be missing, stat err=%v", path, err)
 	}
+}
+
+type fakeRunner struct {
+	calls []string
+}
+
+func (f *fakeRunner) Run(ctx context.Context, spec CommandSpec) error {
+	f.calls = append(f.calls, spec.ID)
+	return nil
 }

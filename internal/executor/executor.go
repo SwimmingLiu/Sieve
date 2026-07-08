@@ -3,6 +3,7 @@
 package executor
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,8 +14,10 @@ import (
 )
 
 type Options struct {
-	Preview bool
-	Apply   bool
+	Preview         bool
+	Apply           bool
+	AllowedCommands map[string]CommandSpec
+	Runner          Runner
 }
 
 type Result struct {
@@ -22,12 +25,29 @@ type Result struct {
 	Deleted     []string
 	Skipped     []string
 	Errors      []error
+	ErrorPaths  []string
+}
+
+type CommandSpec struct {
+	ID string
+}
+
+type Runner interface {
+	Run(context.Context, CommandSpec) error
 }
 
 func Execute(plan model.Plan, opts Options) Result {
 	var res Result
 	for _, candidate := range plan.Candidates {
-		if !strictlyExecutable(candidate) {
+		if !candidate.DefaultExecutable() {
+			res.Skipped = append(res.Skipped, candidate.Path)
+			continue
+		}
+		if candidate.ActionType == model.ActionCommand {
+			executeCommandAction(candidate, opts, &res)
+			continue
+		}
+		if !strictlyExecutablePath(candidate) {
 			res.Skipped = append(res.Skipped, candidate.Path)
 			continue
 		}
@@ -37,10 +57,12 @@ func Execute(plan model.Plan, opts Options) Result {
 		}
 		if err := validateFinalDeletion(candidate); err != nil {
 			res.Errors = append(res.Errors, err)
+			res.ErrorPaths = append(res.ErrorPaths, candidate.Path)
 			continue
 		}
 		if err := removeViaQuarantine(candidate); err != nil {
 			res.Errors = append(res.Errors, err)
+			res.ErrorPaths = append(res.ErrorPaths, candidate.Path)
 			continue
 		}
 		res.Deleted = append(res.Deleted, candidate.Path)
@@ -48,11 +70,37 @@ func Execute(plan model.Plan, opts Options) Result {
 	return res
 }
 
-func strictlyExecutable(candidate model.Candidate) bool {
-	return candidate.DefaultExecutable() &&
-		candidate.ActionType == model.ActionPath &&
+func strictlyExecutablePath(candidate model.Candidate) bool {
+	return candidate.ActionType == model.ActionPath &&
 		candidate.Action != "" &&
 		filepath.Clean(candidate.Action) == filepath.Clean(candidate.Path)
+}
+
+func executeCommandAction(candidate model.Candidate, opts Options, res *Result) {
+	spec, ok := opts.AllowedCommands[candidate.Action]
+	if !ok {
+		res.Errors = append(res.Errors, fmt.Errorf("command action is not allowlisted: %s", candidate.Action))
+		res.ErrorPaths = append(res.ErrorPaths, candidate.Path)
+		return
+	}
+	if spec.ID == "" {
+		spec.ID = candidate.Action
+	}
+	if opts.Preview || !opts.Apply {
+		res.WouldDelete = append(res.WouldDelete, candidate.Path)
+		return
+	}
+	if opts.Runner == nil {
+		res.Errors = append(res.Errors, fmt.Errorf("command action runner is not configured: %s", candidate.Action))
+		res.ErrorPaths = append(res.ErrorPaths, candidate.Path)
+		return
+	}
+	if err := opts.Runner.Run(context.Background(), spec); err != nil {
+		res.Errors = append(res.Errors, err)
+		res.ErrorPaths = append(res.ErrorPaths, candidate.Path)
+		return
+	}
+	res.Deleted = append(res.Deleted, candidate.Path)
 }
 
 func validateFinalDeletion(candidate model.Candidate) error {

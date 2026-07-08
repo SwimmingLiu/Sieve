@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/swimmingliu/sieve/internal/executor"
+	"github.com/swimmingliu/sieve/internal/history"
 	"github.com/swimmingliu/sieve/internal/model"
 	"github.com/swimmingliu/sieve/internal/planner"
 	"github.com/swimmingliu/sieve/internal/report"
@@ -20,9 +22,10 @@ var planLoadRootMode = func() bool {
 }
 
 type cleanOptions struct {
-	Preview  bool
-	Apply    bool
-	PlanPath string
+	Preview     bool
+	Apply       bool
+	PlanPath    string
+	HistoryPath string
 }
 
 func main() {
@@ -114,11 +117,11 @@ func runClean(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if !opts.Apply {
-		opts.Preview = true
-	}
 
 	result := executor.Execute(p, executor.Options{Preview: opts.Preview, Apply: opts.Apply})
+	if err := appendCleanHistory(opts, p, result); err != nil {
+		return err
+	}
 	if len(result.Errors) > 0 {
 		return result.Errors[0]
 	}
@@ -169,6 +172,7 @@ func parseCleanFlagsWithOutput(args []string, output io.Writer) (cleanOptions, e
 	dryRun := fs.Bool("dry-run", false, "alias for --preview")
 	apply := fs.Bool("apply", false, "apply cleanup without interactive confirmation")
 	planPath := fs.String("plan", "", "plan file to execute")
+	historyPath := fs.String("history", "", "history JSONL path")
 	if err := fs.Parse(args); err != nil {
 		return cleanOptions{}, err
 	}
@@ -177,7 +181,17 @@ func parseCleanFlagsWithOutput(args []string, output io.Writer) (cleanOptions, e
 	if effectivePreview && *apply {
 		return cleanOptions{}, fmt.Errorf("--preview and --apply cannot be used together")
 	}
-	return cleanOptions{Preview: effectivePreview, Apply: *apply, PlanPath: *planPath}, nil
+	if !effectivePreview && !*apply {
+		return cleanOptions{}, fmt.Errorf("non-interactive clean requires --preview or --apply")
+	}
+	if *historyPath == "" {
+		path, err := defaultHistoryPath()
+		if err != nil {
+			return cleanOptions{}, err
+		}
+		*historyPath = path
+	}
+	return cleanOptions{Preview: effectivePreview, Apply: *apply, PlanPath: *planPath, HistoryPath: *historyPath}, nil
 }
 
 func scanCurrentHome() ([]model.Candidate, error) {
@@ -186,4 +200,75 @@ func scanCurrentHome() ([]model.Candidate, error) {
 		return nil, err
 	}
 	return scanner.ScanHome(home, nil)
+}
+
+func appendCleanHistory(opts cleanOptions, plan model.Plan, result executor.Result) error {
+	command := "clean --preview"
+	if opts.Apply {
+		command = "clean --apply"
+	}
+	actor := currentActor()
+	appendEntry := func(result, path string) error {
+		return history.Append(opts.HistoryPath, history.Entry{
+			Actor:    actor,
+			Command:  command,
+			PlanHash: plan.PlanHash,
+			Result:   result,
+			Path:     path,
+		})
+	}
+
+	wrote := false
+	for _, path := range result.WouldDelete {
+		if err := appendEntry("preview", path); err != nil {
+			return err
+		}
+		wrote = true
+	}
+	for _, path := range result.Deleted {
+		if err := appendEntry("deleted", path); err != nil {
+			return err
+		}
+		wrote = true
+	}
+	for i, errPath := range result.ErrorPaths {
+		if errPath == "" && i < len(plan.Candidates) {
+			errPath = plan.Candidates[i].Path
+		}
+		if errPath == "" {
+			errPath = opts.PlanPath
+		}
+		if err := appendEntry("error", errPath); err != nil {
+			return err
+		}
+		wrote = true
+	}
+	if !wrote {
+		resultName := "skipped"
+		path := opts.PlanPath
+		if len(result.Skipped) > 0 {
+			path = result.Skipped[0]
+		}
+		if err := appendEntry(resultName, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func defaultHistoryPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local", "state", "sieve", "history.jsonl"), nil
+}
+
+func currentActor() string {
+	for _, key := range []string{"USER", "USERNAME"} {
+		if value := os.Getenv(key); value != "" {
+			return value
+		}
+	}
+	return fmt.Sprintf("uid:%d", os.Getuid())
 }

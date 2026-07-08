@@ -3,6 +3,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 
 	"github.com/swimmingliu/sieve/internal/model"
@@ -11,8 +12,10 @@ import (
 var ErrUnsupportedPlatform = errors.New("executor: unsupported platform")
 
 type Options struct {
-	Preview bool
-	Apply   bool
+	Preview         bool
+	Apply           bool
+	AllowedCommands map[string]CommandSpec
+	Runner          Runner
 }
 
 type Result struct {
@@ -20,6 +23,15 @@ type Result struct {
 	Deleted     []string
 	Skipped     []string
 	Errors      []error
+	ErrorPaths  []string
+}
+
+type CommandSpec struct {
+	ID string
+}
+
+type Runner interface {
+	Run(context.Context, CommandSpec) error
 }
 
 func Execute(plan model.Plan, opts Options) Result {
