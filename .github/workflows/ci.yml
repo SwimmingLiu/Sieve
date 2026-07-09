@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "codex/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run static safety checks
+        run: |
+          scripts/check_static_safety.sh
+          scripts/check_static_safety_test.sh
+
+      - name: Build CLI
+        run: go build ./cmd/sieve
+
+      - name: Doctor smoke test
+        run: ./sieve doctor
+
+      - name: Windows compile check
+        run: GOOS=windows GOARCH=amd64 go test -exec=true ./...
